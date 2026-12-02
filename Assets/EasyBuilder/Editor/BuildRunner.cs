@@ -45,8 +45,10 @@ namespace EasyBuilder
             public VersionProfileSO Version;
 
             /// <summary>
-            /// What changed in this version, one change per line, optionally as <c>type(scope): text</c>. When set, the
-            /// notes are grouped by type (features, fixes, …) into &lt;product&gt;_Changelog_v&lt;version&gt;_&lt;build&gt;.md in the output folder.
+            /// What changed in this version, one change per line, optionally as <c>type(scope): text</c>. The notes are
+            /// grouped by type (features, fixes, …) into &lt;product&gt;_Changelog_v&lt;version&gt;_&lt;build&gt;.md in the output folder,
+            /// followed by a table of the builds with their size and build time. The file is written whenever a profile
+            /// builds, with only the table when there are no notes.
             /// </summary>
             public string Changelog;
 
@@ -267,28 +269,32 @@ namespace EasyBuilder
             var notes = EasyBuilder.Changelog.Normalize(request.Changelog);
             var testCases = EasyBuilder.Changelog.FormatTestCases(request.TestCases);
 
-            if ((notes.Length == 0 && testCases.Length == 0) || !results.Any(result => result.Result == BuildResult.Succeeded))
+            // Written whenever something built: with no notes or test cases, it still lists the builds.
+            if (!results.Any(result => result.Result == BuildResult.Succeeded))
                 return;
 
             var language = request.ChangelogLanguage;
             var formatted = EasyBuilder.Changelog.Format(notes, request.ChangelogDetail, "## ", language);
-
-            if (formatted.Length == 0 && testCases.Length == 0)
-            {
-                Debug.LogWarning($"[EasyBuilder] No changelog was written: at the {request.ChangelogDetail} detail level, none of the notes are listed.");
-                return;
-            }
-
             var hasListedNotes = formatted.Length > 0;
 
-            // First the changelog, then the test cases for the test team.
+            if (notes.Length > 0 && !hasListedNotes)
+                Debug.LogWarning($"[EasyBuilder] At the {request.ChangelogDetail} detail level, none of the notes are listed in the changelog.");
+
+            // First the changelog, then the test cases for the test team, then what was built.
+            var sections = new List<string>();
+
+            if (hasListedNotes)
+                sections.Add(formatted);
+
             if (testCases.Length > 0)
-                formatted = (formatted.Length > 0 ? formatted + "\n\n" : string.Empty) +
-                            $"## {EasyBuilder.Changelog.TestCasesTitle(language)}\n\n{testCases}";
+                sections.Add($"## {EasyBuilder.Changelog.TestCasesTitle(language)}\n\n{testCases}");
+
+            sections.Add($"## {EasyBuilder.Changelog.BuildsTitle(language)}\n\n" +
+                         EasyBuilder.Changelog.FormatBuilds(results.Where(result => result.Result == BuildResult.Succeeded), language));
 
             try
             {
-                request.WrittenChangelogPath = EasyBuilder.Changelog.WriteReleaseNotes(request.OutputFolder, formatted, target);
+                request.WrittenChangelogPath = EasyBuilder.Changelog.WriteReleaseNotes(request.OutputFolder, string.Join("\n\n", sections), target);
                 Debug.Log($"[EasyBuilder] Wrote the changelog to {request.WrittenChangelogPath}");
             }
             catch (Exception e)
@@ -500,7 +506,7 @@ namespace EasyBuilder
                 var name = result.ProfileName;
 
                 if (result.Result == BuildResult.Succeeded)
-                    text.AppendLine($"  ✓ {name} ({result.Duration:hh\\:mm\\:ss}, {EditorUtility.FormatBytes((long)result.TotalSize)}): {result.OutputPath}");
+                    text.AppendLine($"  ✓ {name} ({FormatDuration(result.Duration)}, {FormatSize(result.TotalSize)}): {result.OutputPath}");
                 else
                     text.AppendLine($"  ✗ {name}: {result.Result}{(string.IsNullOrEmpty(result.Error) ? "" : ". " + result.Error)}");
             }
@@ -515,6 +521,13 @@ namespace EasyBuilder
 
             return text.ToString();
         }
+
+        /// <summary>"0:45", "12:03", or "1:02:03" from an hour.</summary>
+        internal static string FormatDuration(TimeSpan duration) =>
+            duration.TotalHours >= 1 ? $"{(int)duration.TotalHours}:{duration:mm\\:ss}" : duration.ToString(@"m\:ss");
+
+        /// <summary>"45.3 MB".</summary>
+        internal static string FormatSize(ulong bytes) => EditorUtility.FormatBytes((long)bytes);
 
         /// <summary>
         /// Entry point for CI, for example:

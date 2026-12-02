@@ -746,7 +746,14 @@ namespace EasyBuilder
             }
 
             var results = BuildRunner.Run(request);
-            ShowSummary(results, request.Profiles.Count, outputFolder, request.WrittenChangelogPath, settings.OpenOutputFolderWhenDone);
+
+            // Selects the last build in the file browser. When nothing was built, there is nothing new to show.
+            var lastBuild = results.LastOrDefault(result => result.Result == BuildResult.Succeeded)?.OutputPath;
+
+            if (settings.OpenOutputFolderWhenDone && !string.IsNullOrEmpty(lastBuild))
+                EditorUtility.RevealInFinder(lastBuild);
+
+            BuildResultWindow.Open(request, results);
         }
 
         // The window always builds a version profile; the command line can also use Player Settings as they are.
@@ -764,30 +771,6 @@ namespace EasyBuilder
             Debug.LogError("[EasyBuilder] " + message);
             EditorUtility.DisplayDialog("Easy Builder: can't build yet", Truncate(message), "OK");
         }
-
-        private static void ShowSummary(List<BuildRunner.ProfileResult> results, int profileCount, string outputFolder,
-            string changelogPath, bool openFolder)
-        {
-            var message = BuildRunner.Summarize(results, profileCount, outputFolder, changelogPath);
-            var allSucceeded = results.Count == profileCount && results.All(result => result.Result == BuildResult.Succeeded);
-            var title = allSucceeded ? "Easy Builder: done" : "Easy Builder: build failed";
-            var lastBuild = results.LastOrDefault(result => result.Result == BuildResult.Succeeded)?.OutputPath;
-
-            // Nothing was built, so there is nothing new in the folder to show.
-            if (openFolder && lastBuild != null)
-            {
-                RevealBuild(lastBuild, outputFolder);
-                EditorUtility.DisplayDialog(title, Truncate(message), "Close");
-                return;
-            }
-
-            if (EditorUtility.DisplayDialog(title, Truncate(message), "Show in Folder", "Close"))
-                RevealBuild(lastBuild, outputFolder);
-        }
-
-        // Revealing the last build selects it in the file browser; fall back to the folder itself.
-        private static void RevealBuild(string lastBuild, string outputFolder) =>
-            EditorUtility.RevealInFinder(string.IsNullOrEmpty(lastBuild) ? outputFolder : lastBuild);
 
         private static string Truncate(string text) =>
             text.Length <= MaxDialogLength ? text : text.Substring(0, MaxDialogLength) + "…\n\n(See the Console for the full message.)";

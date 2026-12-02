@@ -83,6 +83,35 @@ namespace EasyBuilder
         public static string TestCasesTitle(ChangelogLanguage language) =>
             language == ChangelogLanguage.Persian ? "موارد تست" : "Test Cases";
 
+        public static string BuildsTitle(ChangelogLanguage language) =>
+            language == ChangelogLanguage.Persian ? "بیلدها" : "Builds";
+
+        /// <summary>A markdown table of the builds: profile, file, size on disk and build time.</summary>
+        public static string FormatBuilds(IEnumerable<BuildRunner.ProfileResult> builds, ChangelogLanguage language)
+        {
+            var persian = language == ChangelogLanguage.Persian;
+            var text = new StringBuilder();
+
+            text.Append(persian ? "| پروفایل | فایل | حجم | زمان بیلد |" : "| Profile | File | Size | Build Time |").Append('\n');
+            text.Append("|---|---|---:|---:|");
+
+            foreach (var build in builds)
+            {
+                var file = string.IsNullOrEmpty(build.OutputPath) ? "" : $"`{Path.GetFileName(build.OutputPath.TrimEnd('/', '\\'))}`";
+
+                text.Append('\n')
+                    .Append("| ").Append(EscapeTableCell(build.ProfileName))
+                    .Append(" | ").Append(EscapeTableCell(file))
+                    .Append(" | ").Append(BuildRunner.FormatSize(build.TotalSize))
+                    .Append(" | ").Append(BuildRunner.FormatDuration(build.Duration))
+                    .Append(" |");
+            }
+
+            return text.ToString();
+        }
+
+        private static string EscapeTableCell(string text) => text.Replace("|", "\\|");
+
         /// <summary>"en" / "fa", or the enum name ("English", "Persian", "Farsi"), in any case.</summary>
         public static bool TryParseLanguage(string value, out ChangelogLanguage language)
         {

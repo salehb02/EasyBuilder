@@ -64,7 +64,7 @@ Files installed through the Package Manager are read-only, including the sample 
 - Per-profile scene list and extra scripting define symbols
 - Profile-based keystore selection, with passwords kept out of the asset
 - Addressables content build and EDM4U Android dependency resolution, detected automatically
-- A summary at the end, with a button to show the builds in their folder, or open the folder automatically
+- A results window at the end with each build's size and build time, and buttons to show the builds and open the changelog; or open the folder automatically
 - Changelog grouped by feat / fix / …, with detail levels, generation from git commits with an AI of your choice (Unity AI Assistant, Claude Code, Codex, Gemini), and an optional running `CHANGELOG.md`
 - Command-line entry point for CI
 
@@ -125,9 +125,9 @@ The batch stops at the first failed or canceled build. All builds go into the fo
 
 Split APKs are named after their folder plus the CPU architecture, for example `com.company.game_v1.2_7_Production/com.company.game_v1.2_7_Production.arm64-v8a.apk`, so APKs from different profiles and versions never share a name. (Unity itself names them after the product name.)
 
-Turn on **Open Folder When Done** in the Output section to show the build folder as soon as the batch finishes (when at least one build succeeded).
+When the batch finishes, a results window lists every profile with its size and build time, and the error for one that failed. **Show** next to a build selects it in the file browser, and **Open** next to the changelog opens the changelog file. Turn on **Open Folder When Done** in the Output section to also show the build folder right away (when at least one build succeeded).
 
-The size in the summary is the size of the APK, AAB or project folder that was written to disk.
+The size is the size of the APK, AAB or project folder that was written to disk. The build time covers the whole profile: applying it, resolving Android dependencies, building Addressables and building the player.
 
 The profile selection is saved per user in `UserSettings/EasyBuilderSettings.asset`, which Unity's default `.gitignore` excludes.
 
@@ -160,7 +160,7 @@ refactor!: New save format
 Tweaked the tutorial text
 ```
 
-After the batch, Easy Builder writes only your notes, grouped and sorted, to `<product name>_Changelog_v<version>_<build number>.md` in the output folder (the product name from Player Settings, e.g. `My Game_Changelog_v1.2.0_46.md`):
+After the batch, Easy Builder writes your notes, grouped and sorted, to `<product name>_Changelog_v<version>_<build number>.md` in the output folder (the product name from Player Settings, e.g. `My Game_Changelog_v1.2.0_46.md`):
 
 | Group | Types | Shown from |
 |---|---|---|
@@ -174,7 +174,16 @@ After the batch, Easy Builder writes only your notes, grouped and sorted, to `<p
 
 - **Detail Level** (under **Options**) picks which groups are written. *Normal* also shows scopes (`ui:`), and *Detailed* also includes the indented detail lines. Breaking changes (`type!:`) are always listed.
 - A markdown heading such as `## Fixes` puts the untagged lines under it into that group, so you can paste an existing changelog.
-- Leave the notes empty to skip the changelog.
+- The file ends with a **Builds** table: each profile that built, its file, size on disk and build time.
+  ```markdown
+  ## Builds
+
+  | Profile | File | Size | Build Time |
+  |---|---|---:|---:|
+  | Production | `com.company.game_v1.2.0_46_Production.aab` | 45.3 MB | 3:12 |
+  | Demo | `com.company.game_v1.2.0_46_Demo.aab` | 44.0 MB | 2:50 |
+  ```
+- The file is written whenever at least one profile builds. With no notes, it only has the Builds table.
 - The notes are saved in the version asset. The detail level, history file, AI choice and timeout are the same for every version, and are saved per user in `UserSettings/EasyBuilderSettings.asset`, like the profile selection.
 - Notes written in the window before v2.2 move into the first version you create.
 
@@ -212,7 +221,7 @@ For the notes of one release, leave From empty and set To to its tag (e.g. `v2.1
 
 You can edit them like the notes. They're only written to the changelog file next to the builds, never to the history file.
 
-**Language** (under **Options**) switches between English and Persian (fa). In Persian, **Generate** writes the notes and test cases in Persian (keeping the `feat:` / `fix:` types in English, since Easy Builder sorts by them), and the changelog file's headings are Persian (`ویژگی‌های جدید`, `رفع اشکال‌ها`, `موارد تست`, …). The file is plain Markdown with no HTML; viewers such as GitHub, VS Code and Rider show each Persian line right to left on their own. In the history file, only this version's entry is in Persian; its `## v1.2.0 (build 46)` heading stays the same so rebuilding still replaces it.
+**Language** (under **Options**) switches between English and Persian (fa). In Persian, **Generate** writes the notes and test cases in Persian (keeping the `feat:` / `fix:` types in English, since Easy Builder sorts by them), and the changelog file's headings are Persian (`ویژگی‌های جدید`, `رفع اشکال‌ها`, `موارد تست`, `بیلدها`, …). The file is plain Markdown with no HTML; viewers such as GitHub, VS Code and Rider show each Persian line right to left on their own. In the history file, only this version's entry is in Persian; its `## v1.2.0 (build 46)` heading stays the same so rebuilding still replaces it.
 
 While it runs, the button turns into **Cancel** and counts the seconds. **AI Timeout (s)** under **Options** (120 by default) stops waiting after that many seconds and stops the tool.
 
