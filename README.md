@@ -92,15 +92,22 @@ using UnityEngine;
 [CreateAssetMenu(menuName = "Easy Builder/My Profile")]
 public class MyProfileSO : BaseBuildProfileSO
 {
+    [SerializeField] private MyGameSettings settings;
+
     public override void ApplyProfile()
     {
         base.ApplyProfile(); // call first: it records the settings to restore
+
+        // Register what you're about to change; RevertProfile restores it automatically.
+        TrackAsset(settings);
+        TrackFile("Assets/Plugins/Android/mainTemplate.gradle");
+
         // apply your changes
     }
 
     public override void RevertProfile()
     {
-        // undo your changes
+        // undo any changes you didn't track
         base.RevertProfile();
     }
 
@@ -108,6 +115,12 @@ public class MyProfileSO : BaseBuildProfileSO
     public override void ConfigureBuildOptions(ref BuildPlayerOptions options) => base.ConfigureBuildOptions(ref options);
 }
 ```
+
+`TrackAsset` records an asset's in-memory state and its file; `TrackFile` records any file by path (Gradle templates,
+manifests, files outside `Assets`). Call them before making the change. After the build, `RevertProfile` restores the
+assets, saves, and then writes the original bytes back, so the tracked files end up exactly as they were (a file that
+didn't exist is deleted again). The player settings that the base profile changes are always restored; anything else
+your profile changes and doesn't track, you undo yourself in `RevertProfile`.
 
 You can also override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 If your profile scripts live in their own assembly definition, add a reference to `EasyBuilder.Editor`.

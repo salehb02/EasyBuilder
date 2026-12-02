@@ -11,7 +11,8 @@ namespace EasyBuilder
     /// <summary>
     /// A build profile. To add your own settings, inherit from this class and override
     /// <see cref="ApplyProfile"/> and <see cref="RevertProfile"/> (calling the base versions), and optionally
-    /// <see cref="ConfigureBuildOptions"/> and <see cref="Validate"/>.
+    /// <see cref="ConfigureBuildOptions"/> and <see cref="Validate"/>. Assets and files you change can be
+    /// registered with <see cref="TrackAsset"/> and <see cref="TrackFile"/> instead of reverting them by hand.
     /// </summary>
     [CreateAssetMenu(menuName = "Easy Builder/New Base Profile")]
     public class BaseBuildProfileSO : ScriptableObject, IBuildProfile
@@ -47,6 +48,7 @@ namespace EasyBuilder
         [SerializeField] private string[] extraScriptingDefines = Array.Empty<string>();
 
         [NonSerialized] private BuildSettingsSnapshot _snapshot;
+        [NonSerialized] private ProjectChangeTracker _tracker;
 
         /// <summary>
         /// Applies this profile's settings. Overrides should call the base version first: it records the
@@ -89,16 +91,37 @@ namespace EasyBuilder
         public virtual void RevertProfile()
         {
             var snapshot = _snapshot;
+            var tracker = _tracker;
             _snapshot = null;
+            _tracker = null;
 
-            if (snapshot == null)
+            if (snapshot == null && tracker == null)
                 return;
 
-            snapshot.Restore();
+            tracker?.RestoreInMemory();
+            snapshot?.Restore();
             AssetDatabase.SaveAssets();
+
+            // Saving can write a tracked file that differs from the original in bytes, so finish with the files.
+            tracker?.RestoreFiles();
 
             Debug.Log($"[EasyBuilder] Reverted profile '{name}'.");
         }
+
+        /// <summary>
+        /// Records an asset before this profile changes it: its in-memory state and its file's bytes.
+        /// <see cref="RevertProfile"/> puts both back, so the asset ends up exactly as it was. Call it from
+        /// <see cref="ApplyProfile"/> before making the change.
+        /// </summary>
+        protected void TrackAsset(UnityEngine.Object asset) => (_tracker ??= new ProjectChangeTracker()).TrackAsset(asset);
+
+        /// <summary>
+        /// Records a file's bytes before this profile changes it, for files that aren't loaded as assets (Gradle
+        /// templates, manifests, files outside Assets). The path is relative to the project folder or absolute.
+        /// <see cref="RevertProfile"/> writes the bytes back, or deletes the file if it didn't exist. Call it from
+        /// <see cref="ApplyProfile"/> before making the change.
+        /// </summary>
+        protected void TrackFile(string path) => (_tracker ??= new ProjectChangeTracker()).TrackFile(path);
 
         /// <summary>
         /// Adjusts the options this profile is built with. Called after <see cref="ApplyProfile"/>.
