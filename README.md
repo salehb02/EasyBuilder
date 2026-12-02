@@ -199,7 +199,9 @@ Pick an AI in the **AI** list under **Options** in the Version section, then cli
 
 Command-line tools use your own login or API key, so sign in to them once in a terminal first. They run in the temp folder with their tools turned off, so they can't read or change your project.
 
-**Generate** reads the git commits in the version's **Commits** range (`From → To`, saved with the version) and asks the selected AI to write the notes at the selected detail level. You can replace your notes or add the generated ones below them. Review the notes before building.
+To keep requests small and quick, Claude Code gets Easy Builder's short instructions in place of its own coding-assistant prompt and runs at low effort (a few seconds instead of about fifteen, for the same notes), and commit trailers such as `Co-authored-by` are left out. At the **Brief** and **Normal** levels (without test cases or instructions), commits of a type that level doesn't list, such as `docs:` and `chore:`, are left out unless they're breaking, and each commit's description is cut to its first three lines.
+
+**Generate** reads the git commits in the version's **Commits** range (`From → To`, saved with the version) and asks the selected AI to write the notes at the selected detail level. The generated lines are sorted by type, in the order of the groups above (features, then fixes, performance, …), whatever order the commits were in. The notes describe what changed since the previous release, so a fix to a feature added in the same range is folded into that feature, and changes reverted within the range are left out. They name features and screens rather than classes or files, and only mark a change as breaking (`!`) when players or testers must know about it, such as saves being reset. You can replace your notes or add the generated ones below them; your own lines stay as they are. Review the notes before building.
 
 Both fields take a commit hash, tag or branch, typed in or chosen with **▾** from the recent tags and commits. Both ends are included: From `a1b2c3d` and To `e4f5a6b` reads those two commits and everything between them.
 

@@ -64,10 +64,13 @@ namespace EasyBuilder
         public static readonly IReadOnlyList<ChangelogAI> All = new ChangelogAI[]
         {
             new UnityAssistantAI(),
-            // No tools and no MCP servers: the commits are in the prompt, so it only needs to write.
+            // No tools and no MCP servers: the commits are in the prompt, so it only needs to write. The system prompt replaces
+            // Claude Code's own, which is about 2,500 tokens of coding-agent instructions this doesn't need. Low effort: at its
+            // default effort the model spends most of the time thinking (about 15 s instead of 5 s, for the same notes).
             new CommandLineAI("claude-code", "Claude Code", "claude",
-                "-p --output-format text --tools \"\" --no-session-persistence --strict-mcp-config",
-                "Install Claude Code (https://claude.com/claude-code) and run 'claude' once in a terminal to sign in."),
+                "-p --output-format text --tools \"\" --no-session-persistence --strict-mcp-config --effort low",
+                "Install Claude Code (https://claude.com/claude-code) and run 'claude' once in a terminal to sign in.",
+                systemPromptFileOption: "--system-prompt-file"),
             new CommandLineAI("codex", "Codex CLI", "codex", "exec --skip-git-repo-check --sandbox read-only --color never -",
                 "Install it with 'npm install -g @openai/codex' and run 'codex' once in a terminal to sign in."),
             new CommandLineAI("gemini", "Gemini CLI", "gemini", "",
@@ -92,22 +95,26 @@ namespace EasyBuilder
             string from = null, string to = null, string instructions = null, bool includeTestCases = false,
             ChangelogLanguage language = ChangelogLanguage.English, CancellationToken cancellationToken = default)
         {
-            var commits = GetCommits(from, to, out var range);
+            instructions = instructions?.Trim();
+            var hasInstructions = !string.IsNullOrEmpty(instructions);
+
+            // Fewer tokens for plain Brief and Normal notes: they never list docs or chore, and need no detail lines. Test
+            // cases cover every change, and the user's instructions may ask for anything, so those get every commit in full.
+            var trimFor = includeTestCases || hasInstructions || detail == ChangelogDetail.Detailed ? (ChangelogDetail?)null : detail;
+            var commits = GetCommits(from, to, out var range, trimFor);
 
             if (string.IsNullOrWhiteSpace(commits))
                 throw new InvalidOperationException($"There are no commits {range} to write a changelog from.");
 
-            instructions = instructions?.Trim();
-            var hasInstructions = !string.IsNullOrEmpty(instructions);
-
             var prompt = $"Detail level: {detail}.\n{DetailInstructions(detail)}\n\n" +
                          (hasInstructions
-                             ? "Extra instructions from the user (follow them, but keep the line format above and never invent changes):\n" +
+                             ? "Extra instructions from the user, such as which changes to include or how to word them (follow them, but keep " +
+                               "the line format above and never invent changes):\n" +
                                $"{instructions}\n\n"
                              : string.Empty) +
                          (includeTestCases ? TestCasesInstructions + "\n\n" : string.Empty) +
                          (language == ChangelogLanguage.Persian ? PersianInstructions + "\n\n" : string.Empty) +
-                         $"Commits {range}, newest first:\n\n{commits}";
+                         $"Commits {range}, oldest first:\n\n{commits}";
             timeoutSeconds = Mathf.Clamp(timeoutSeconds, MinTimeoutSeconds, MaxTimeoutSeconds);
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
@@ -163,7 +170,8 @@ namespace EasyBuilder
                 notes = string.Empty;
             }
 
-            return new ChangelogResult(notes, testCases);
+            // Grouped like the changelog file, whatever order the AI wrote them in.
+            return new ChangelogResult(Changelog.SortByType(notes), testCases);
         }
 
         private const string TestCasesMarker = "TEST CASES:";
@@ -216,23 +224,47 @@ namespace EasyBuilder
             return string.Join("\n", lines);
         }
 
-        private const string SystemPrompt =
+        // Shows the rules that are easiest to get wrong: code names become what players see, a fix to a feature that is new in
+        // the same commits isn't listed, and version bumps and docs are left out at the Normal level.
+        private const string Example =
+            "Example at the Normal detail level. These commits, oldest first:\n" +
+            "- feat: add daily deals to ShopController\n" +
+            "- fix NullReferenceException in DailyDealsPanel when the list is empty\n" +
+            "- Fix coins not saved after purchase\n" +
+            "- refactor: split SaveManager into SaveWriter and SaveReader\n" +
+            "- bump version to 1.4.0\n" +
+            "- docs: update README\n" +
+            "become these notes (the crash was in the daily deals added in the same commits, so players never saw it):\n" +
+            "feat(shop): Daily deals in the shop\n" +
+            "fix(shop): Coins not saved after a purchase\n" +
+            "refactor(saves): Reworked how the game saves";
+
+        // The types are the changelog file's groups, in its order, so the two can't drift apart. Generate sorts the lines
+        // into that order itself, so the AI isn't asked to.
+        private static readonly string SystemPrompt =
             "You write release notes for a game build from git commit messages.\n" +
             "Answer with the notes only (followed by test cases when asked for them), one change per line, in the form `type(scope): description` or `type: description`.\n" +
-            "Use only these types: feat, fix, perf, refactor, docs, chore. Add `!` after the type for breaking changes.\n" +
-            "Write short descriptions a player or tester understands, e.g. `fix: Crash when opening the shop`.\n" +
+            $"Use only these types: {string.Join(", ", Changelog.GeneratedTypes)}.\n" +
+            "Add `!` after the type only for a change players or testers must know about or act on, such as saves being reset, " +
+            "older versions no longer connecting, or settings being lost. Never for code changes players don't notice: breaking " +
+            "changes are listed at every detail level.\n" +
+            "Write short descriptions a player or tester understands, e.g. `fix: Crash when opening the shop`. Name features and " +
+            "screens, not code: no class, method or file names, commit hashes, issue numbers or author names.\n" +
+            "A scope is optional: a short lowercase game area such as shop, ui, audio or settings. Use the same scope for the same " +
+            "area every time, and leave it out when unsure.\n" +
+            "List what changed since the previous release. A fix to something added in these same commits isn't a fix players " +
+            "will see: fold it into that feature's line or leave it out. Leave out changes that were reverted within these commits.\n" +
             "Merge commits that describe the same change, skip merge commits and version bumps, and never invent changes.\n" +
             "To add detail to a change, put it on the next line, indented by two spaces.\n" +
-            "The user may add extra instructions, such as which changes to include or leave out, or how to word them; follow them " +
-            "within these rules.\n" +
             "If no commit is worth listing at the requested detail level (and matches the user's instructions), answer with exactly NONE.\n" +
-            "No headings, no introduction, no closing remarks, no code fences.";
+            "No headings, no introduction, no closing remarks, no code fences.\n\n" +
+            Example;
 
         private static string DetailInstructions(ChangelogDetail detail) => detail switch
         {
             ChangelogDetail.Brief => "Only list changes players notice (feat and fix). At most 8 lines, no indented detail lines.",
             ChangelogDetail.Detailed => "List every meaningful change, including docs and chore. Add an indented detail line where it helps.",
-            _ => "List features, fixes, performance work and notable refactors, one line each. Leave out docs and chore.",
+            _ => "List features, fixes, performance work and notable refactors, one line each, no indented detail lines. Leave out docs and chore.",
         };
 
         // Models sometimes add remarks or code fences anyway. Keep the "type: text" lines and the indented
@@ -302,9 +334,13 @@ namespace EasyBuilder
         /// <paramref name="to"/> means HEAD. Empty <paramref name="from"/> means the commits after the newest tag before
         /// <paramref name="to"/> (the tagged commit belongs to the previous release, so it's left out; a tag on
         /// <paramref name="to"/> itself doesn't count, so a just-tagged release gets its own notes), or the latest
-        /// <see cref="MaxCommits"/> when there's no tag.
+        /// <see cref="MaxCommits"/> when there's no tag. Trailers such as Co-authored-by are left out.
         /// </summary>
-        public static string GetCommits(string from, string to, out string range)
+        /// <param name="trimFor">
+        /// Null: every commit in full. A detail level: leaves out the commits whose type the changelog doesn't list at it
+        /// (docs and chore at Normal; also perf and refactor at Brief), and shortens bodies to their first lines.
+        /// </param>
+        public static string GetCommits(string from, string to, out string range, ChangelogDetail? trimFor = null)
         {
             if (RunGit("rev-parse --is-inside-work-tree", out _) != 0)
                 throw new InvalidOperationException(NotARepository);
@@ -327,23 +363,63 @@ namespace EasyBuilder
                 : fromIncluded ? $"\"{end}\" \"^{start}^@\""
                 : $"\"{start}..{end}\"";
 
-            // %x1e separates commits, since bodies can contain blank lines.
-            if (RunGit($"log {revision} --no-merges -n {MaxCommits} --pretty=format:%s%n%b%x1e", out var log) != 0)
+            // %x1e separates commits, since bodies can contain blank lines. Oldest first, so the AI reads them in the order they
+            // happened and can tell a fix to a feature added in this range; --reverse applies after -n, so these are the newest.
+            if (RunGit($"log {revision} --no-merges -n {MaxCommits} --reverse --pretty=format:%s%n%b%x1e", out var log) != 0)
                 throw new InvalidOperationException("git log failed: " + log.Trim());
 
-            var commits = log.Split('\x1e')
-                .Select(commit => Regex.Replace(commit.Trim(), @"\n{2,}", "\n"))
-                .Where(commit => commit.Length > 0)
-                .Select(commit => "- " + commit.Replace("\n", "\n  "));
-
-            var text = string.Join("\n", commits);
+            var commits = log.Split('\x1e').Select(commit => commit.Trim()).Where(commit => commit.Length > 0).ToList();
 
             // Strictly older: both checks pass when they are the same commit.
-            if (text.Length == 0 && start != null && RunGit($"merge-base --is-ancestor \"{end}\" \"{start}\"", out _) == 0 &&
+            if (commits.Count == 0 && start != null && RunGit($"merge-base --is-ancestor \"{end}\" \"{start}\"", out _) == 0 &&
                 RunGit($"merge-base --is-ancestor \"{start}\" \"{end}\"", out _) != 0)
                 throw new InvalidOperationException($"'{start}' comes after '{end}'. Swap From and To.");
 
-            return text.Length > MaxCommitText ? text.Substring(0, MaxCommitText) + "\n(older commits left out)" : text;
+            var formatted = commits.Select(commit => FormatCommit(commit, trimFor)).Where(commit => commit != null).ToList();
+
+            if (formatted.Count == 0 && commits.Count > 0)
+                throw new InvalidOperationException($"No changes worth listing at the {trimFor} detail level in the commits {range}: " +
+                                                    "they're all docs, maintenance or similar. Try the Detailed level.");
+
+            var text = string.Join("\n", formatted);
+
+            if (text.Length <= MaxCommitText)
+                return text;
+
+            // Too long: leave out the oldest commits, from the first whole commit that fits. Body lines are indented, so
+            // "\n- " only starts a commit.
+            var firstKept = text.IndexOf("\n- ", text.Length - MaxCommitText, StringComparison.Ordinal);
+            return "(older commits left out)\n" +
+                   (firstKept >= 0 ? text.Substring(firstKept + 1) : text.Substring(text.Length - MaxCommitText));
+        }
+
+        private const int TrimmedBodyLines = 3;
+
+        // Lines that say who wrote or reviewed a commit, or which tool did: nothing about the change itself.
+        private static readonly Regex TrailerPattern = new(
+            @"^\s*((co-authored|signed-off|reviewed|acked|tested|reported|helped)-by|change-id|cc)\s*:|" +
+            @"^\W*generated (with|by) \W*(claude|codex|gemini|copilot|cursor|chatgpt)",
+            RegexOptions.IgnoreCase);
+
+        // "BREAKING CHANGE:" (Conventional Commits) or "Breaking:" in the body marks a breaking change too.
+        private static readonly Regex BreakingBodyPattern = new(@"^\s*breaking([ -]changes?)?\s*:", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+
+        // "- subject" with the body indented under it, without blank lines and trailers. With a detail level, null for a
+        // commit the changelog doesn't list at it, unless its body says it's breaking, and the body is cut to its first lines.
+        private static string FormatCommit(string commit, ChangelogDetail? trimFor)
+        {
+            var lines = commit.Split('\n');
+            var subject = lines[0].Trim();
+
+            if (trimFor is { } detail && !Changelog.IsListedAt(subject, detail) && !BreakingBodyPattern.IsMatch(commit))
+                return null;
+
+            var body = lines.Skip(1).Select(line => line.TrimEnd()).Where(line => line.Trim().Length > 0 && !TrailerPattern.IsMatch(line));
+
+            if (trimFor != null)
+                body = body.Take(TrimmedBodyLines);
+
+            return string.Join("\n  ", new[] { "- " + subject }.Concat(body));
         }
 
         private static string VerifyRevision(string revision, string field)
@@ -461,14 +537,21 @@ namespace EasyBuilder
     {
         private readonly string _command;
         private readonly string _arguments;
+        private readonly string _systemPromptFileOption;
 
-        public CommandLineAI(string id, string displayName, string command, string arguments, string installHint)
+        /// <param name="systemPromptFileOption">
+        /// The option that makes the tool read its system prompt from a file, instead of its own. Without it, the system
+        /// prompt is sent in front of the prompt.
+        /// </param>
+        public CommandLineAI(string id, string displayName, string command, string arguments, string installHint,
+            string systemPromptFileOption = null)
         {
             Id = id;
             DisplayName = displayName;
             _command = command;
             _arguments = arguments;
             InstallHint = installHint;
+            _systemPromptFileOption = systemPromptFileOption;
         }
 
         public override string Id { get; }
@@ -479,6 +562,33 @@ namespace EasyBuilder
 
         public override async Task<string> AskAsync(string systemPrompt, string prompt, CancellationToken cancellationToken)
         {
+            if (_systemPromptFileOption == null)
+                return await RunAsync(_arguments, systemPrompt + "\n\n" + prompt, cancellationToken);
+
+            // In a file, since a command line can't reliably carry its line breaks and quotes; deleted once the tool is done.
+            var file = Path.Combine(Path.GetTempPath(), $"EasyBuilder-SystemPrompt-{Guid.NewGuid():N}.txt");
+            File.WriteAllText(file, systemPrompt, new UTF8Encoding(false));
+
+            try
+            {
+                return await RunAsync($"{_arguments} {_systemPromptFileOption} \"{file}\"", prompt, cancellationToken);
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    // Left in the temp folder.
+                }
+            }
+        }
+
+        // Runs the tool with the input on standard input, and returns what it wrote.
+        private async Task<string> RunAsync(string arguments, string input, CancellationToken cancellationToken)
+        {
             var executable = FindExecutable(_command)
                              ?? throw new InvalidOperationException($"{DisplayName} ('{_command}') wasn't found on this machine.");
 
@@ -487,8 +597,8 @@ namespace EasyBuilder
                            executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
 
             var startInfo = isScript
-                ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"\"{executable}\" {_arguments}\"")
-                : new ProcessStartInfo(executable, _arguments);
+                ? new ProcessStartInfo("cmd.exe", $"/d /s /c \"\"{executable}\" {arguments}\"")
+                : new ProcessStartInfo(executable, arguments);
 
             startInfo.WorkingDirectory = Path.GetTempPath();
             startInfo.UseShellExecute = false;
@@ -521,8 +631,8 @@ namespace EasyBuilder
 
                 try
                 {
-                    var input = new UTF8Encoding(false).GetBytes(systemPrompt + "\n\n" + prompt);
-                    await process.StandardInput.BaseStream.WriteAsync(input, 0, input.Length, cancellationToken);
+                    var bytes = new UTF8Encoding(false).GetBytes(input);
+                    await process.StandardInput.BaseStream.WriteAsync(bytes, 0, bytes.Length, cancellationToken);
                     process.StandardInput.Close();
                 }
                 catch (IOException)

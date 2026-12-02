@@ -134,6 +134,9 @@ namespace EasyBuilder
 
         private static Category Other => Categories[Categories.Length - 1];
 
+        /// <summary>The type Generate writes for each group, in the order the file lists them: feat, fix, perf, refactor, docs, chore.</summary>
+        public static IEnumerable<string> GeneratedTypes => Categories.Where(category => category != Other).Select(category => category.Types[0]);
+
         private sealed class Item
         {
             public Category Category;
@@ -270,6 +273,56 @@ namespace EasyBuilder
             }
 
             return items;
+        }
+
+        /// <summary>
+        /// The lines in the order the changelog file lists their groups: features, fixes, performance, changes,
+        /// documentation, maintenance, then untagged lines. Lines keep their order within a group, and indented lines
+        /// stay under the line above. For notes without headings, such as generated ones.
+        /// </summary>
+        public static string SortByType(string notes)
+        {
+            var entries = new List<(int group, string text)>();
+
+            foreach (var rawLine in Normalize(notes).Split('\n'))
+            {
+                if (string.IsNullOrWhiteSpace(rawLine))
+                    continue;
+
+                if (char.IsWhiteSpace(rawLine[0]) && entries.Count > 0)
+                {
+                    var last = entries[entries.Count - 1];
+                    entries[entries.Count - 1] = (last.group, last.text + "\n" + rawLine.TrimEnd());
+                    continue;
+                }
+
+                var match = TypedLinePattern.Match(BulletPattern.Replace(rawLine.Trim(), string.Empty));
+                var category = match.Success ? FindCategory(match.Groups["type"].Value) : null;
+                entries.Add((Array.IndexOf(Categories, category ?? Other), rawLine.Trim()));
+            }
+
+            // OrderBy is stable, so each group keeps its lines' order.
+            return string.Join("\n", entries.OrderBy(entry => entry.group).Select(entry => entry.text));
+        }
+
+        /// <summary>
+        /// False for a typed line whose group the changelog doesn't list at <paramref name="detail"/>, such as
+        /// "docs: …" at Normal. True for breaking changes, reverts (they can undo a listed change) and untyped lines.
+        /// </summary>
+        public static bool IsListedAt(string line, ChangelogDetail detail)
+        {
+            var match = TypedLinePattern.Match(BulletPattern.Replace(line.Trim(), string.Empty));
+
+            if (!match.Success || match.Groups["breaking"].Success)
+                return true;
+
+            var type = match.Groups["type"].Value;
+
+            if (type.Equals("revert", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var category = FindCategory(type);
+            return category == null || detail >= category.MinDetail;
         }
 
         /// <summary>True for a line like "fix(ui): text" with a known type, with or without a bullet.</summary>
