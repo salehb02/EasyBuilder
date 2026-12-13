@@ -28,6 +28,22 @@ namespace EasyBuilder
 
         private static readonly BuildTarget[] SupportedTargets = { BuildTarget.Android, BuildTarget.iOS };
 
+        /// <summary>
+        /// Unity's custom Android build files (Player Settings > Publishing Settings > Build). Profiles often edit them,
+        /// so they are recorded before every profile and put back after its build, whatever the target.
+        /// </summary>
+        private static readonly string[] AndroidBuildFiles =
+        {
+            "Assets/Plugins/Android/AndroidManifest.xml",
+            "Assets/Plugins/Android/LauncherManifest.xml",
+            "Assets/Plugins/Android/mainTemplate.gradle",
+            "Assets/Plugins/Android/launcherTemplate.gradle",
+            "Assets/Plugins/Android/baseProjectTemplate.gradle",
+            "Assets/Plugins/Android/settingsTemplate.gradle",
+            "Assets/Plugins/Android/gradleTemplate.properties",
+            "Assets/Plugins/Android/proguard-user.txt",
+        };
+
         public sealed class Request
         {
             public IReadOnlyList<BaseBuildProfileSO> Profiles = Array.Empty<BaseBuildProfileSO>();
@@ -195,7 +211,7 @@ namespace EasyBuilder
 
         /// <summary>
         /// Builds every profile in order and stops at the first one that fails or is canceled.
-        /// Project settings are restored afterwards. Call <see cref="Validate"/> first.
+        /// Project settings, and the files each profile changed, are restored afterwards. Call <see cref="Validate"/> first.
         /// </summary>
         public static List<ProfileResult> Run(Request request)
         {
@@ -215,15 +231,23 @@ namespace EasyBuilder
             var addressables = AddressableAssetSettingsDefaultObject.Settings;
             var playerBuildOption = addressables != null ? addressables.BuildAddressablesWithPlayerBuild : default;
 
-            // Content is built explicitly for each profile below; don't let BuildPlayer build it a second time.
+            // Content is built explicitly for each profile below; don't let BuildPlayer build it a second time. Saved
+            // before the first profile, so putting back what a profile changed in these settings keeps it.
             if (addressables != null)
+            {
                 addressables.BuildAddressablesWithPlayerBuild = AddressableAssetSettings.PlayerBuildOption.DoNotBuildWithPlayer;
+                EditorUtility.SetDirty(addressables);
+            }
 #endif
 
             try
             {
                 if (target == BuildTarget.Android && request.Keystore != null)
                     request.Keystore.Apply();
+
+                // Unsaved edits and the batch's own changes go to disk first: after each build, the files a profile
+                // changed are put back as they are now.
+                AssetDatabase.SaveAssets();
 
                 foreach (var profile in profiles)
                 {
@@ -327,9 +351,16 @@ namespace EasyBuilder
         {
             var result = new ProfileResult { Profile = profile, ProfileName = profile.name };
             var stopwatch = Stopwatch.StartNew();
+            var changes = new ProjectChangeTracker();
 
             try
             {
+                // Recorded before the profile changes anything, so PutBackChanges can undo what it doesn't revert.
+                foreach (var path in AndroidBuildFiles)
+                    changes.TrackFile(path);
+
+                changes.RecordSaves();
+
                 profile.ApplyProfile();
 
                 if (target == BuildTarget.Android && request.ForceResolveAndroidDependencies &&
@@ -383,10 +414,46 @@ namespace EasyBuilder
                     Debug.LogException(e);
                 }
 
+                PutBackChanges(profile, changes);
                 result.Duration = stopwatch.Elapsed;
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Runs after the profile's own revert, however the build ended. Puts back, byte for byte, the asset files
+        /// Unity saved while the profile was applied and built, and Unity's custom Android build files, so the next
+        /// profile and the project start from the same files as before. It catches what the profile changed but
+        /// didn't revert, such as a settings asset or a Gradle template.
+        /// </summary>
+        private static void PutBackChanges(BaseBuildProfileSO profile, ProjectChangeTracker changes)
+        {
+            try
+            {
+                // Changes still only in memory are saved too, and their files recorded just before.
+                AssetDatabase.SaveAssets();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+            finally
+            {
+                changes.StopRecordingSaves();
+            }
+
+            try
+            {
+                var restored = changes.RestoreFiles();
+
+                if (restored.Count > 0)
+                    Debug.Log($"[EasyBuilder] Put back {restored.Count} file(s) that '{profile.name}' left changed: {string.Join(", ", restored)}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
         }
 
         private static BuildPlayerOptions CreateBuildOptions(BuildTarget target, BaseBuildProfileSO profile, string outputFolder)

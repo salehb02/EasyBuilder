@@ -59,7 +59,7 @@ Files installed through the Package Manager are read-only, including the sample 
 ## **Features**
 - One build per profile, in one click
 - Settings are checked before anything is built, so a batch doesn't fail halfway through
-- **Automatic revert:** package name, product name, icons, AAB/split settings and keystore are restored after every build, including failed and canceled ones
+- **Automatic revert:** package name, product name, icons, AAB/split settings and keystore are restored after every build, including failed and canceled ones, along with every asset the profile saved and Unity's Gradle templates and Android manifests
 - One **version asset per release**, holding its version, build number and changelog notes; **New Version** creates the next patch, minor or major in one click
 - Per-profile scene list and extra scripting define symbols
 - Profile-based keystore selection, with passwords kept out of the asset
@@ -98,11 +98,13 @@ public class MyProfileSO : BaseBuildProfileSO
     {
         base.ApplyProfile(); // call first: it records the settings to restore
 
-        // Register what you're about to change; RevertProfile restores it automatically.
-        TrackAsset(settings);
-        TrackFile("Assets/Plugins/Android/mainTemplate.gradle");
+        // Saved assets and the Gradle templates are put back after the build on their own.
+        // Register anything else before you change it; RevertProfile restores it.
+        TrackFile("Assets/StreamingAssets/config.json");
 
-        // apply your changes
+        // apply your changes, for example:
+        settings.environment = "Production";
+        EditorUtility.SetDirty(settings);
     }
 
     public override void RevertProfile()
@@ -116,11 +118,27 @@ public class MyProfileSO : BaseBuildProfileSO
 }
 ```
 
-`TrackAsset` records an asset's in-memory state and its file; `TrackFile` records any file by path (Gradle templates,
-manifests, files outside `Assets`). Call them before making the change. After the build, `RevertProfile` restores the
-assets, saves, and then writes the original bytes back, so the tracked files end up exactly as they were (a file that
-didn't exist is deleted again). The player settings that the base profile changes are always restored; anything else
-your profile changes and doesn't track, you undo yourself in `RevertProfile`.
+After every build, however it ended, Easy Builder puts back what the profile changed:
+- **Player settings** that the base profile changes: package name, product name, icons, AAB/split settings and keystore.
+- **Assets saved during the build.** Every asset file under `Assets/` that Unity saves while the profile is applied
+  and built is written back byte for byte and reimported, so the editor shows the original values too: your own
+  settings assets, the Addressables settings with their active profile, an SDK's settings asset (such as its game
+  keys). Changes marked dirty but not saved yet are saved first, so they are caught too. Scenes are left out, since
+  Unity would ask to reload the open one.
+- **Unity's custom Android build files** in `Assets/Plugins/Android`: `mainTemplate.gradle`, `launcherTemplate.gradle`,
+  `baseProjectTemplate.gradle`, `settingsTemplate.gradle`, `gradleTemplate.properties`, `AndroidManifest.xml`,
+  `LauncherManifest.xml` and `proguard-user.txt`. One that didn't exist before the build is deleted again. This also
+  undoes what the Android dependency resolve wrote into them for the build; Easy Builder resolves again before the
+  next one.
+
+The Console lists each file that was put back this way, so you can see what a profile left changed.
+
+For anything else, call `TrackAsset` or `TrackFile` in `ApplyProfile` before making the change. `TrackAsset` records
+an asset's in-memory state and its file, for a change you don't mark dirty; `TrackFile` records any file by path (files
+you write yourself, files in an `.androidlib` folder, files outside `Assets`). `RevertProfile` restores the assets,
+saves, and then writes the original bytes back, so the tracked files end up exactly as they were (a file that didn't
+exist is deleted again). An asset the profile creates is kept unless you track its path first; anything else you
+undo yourself in `RevertProfile`.
 
 You can also override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 If your profile scripts live in their own assembly definition, add a reference to `EasyBuilder.Editor`.
@@ -131,7 +149,7 @@ If your profile scripts live in their own assembly definition, add a reference t
 The window builds every selected profile in order:
 1. Apply the profile
 2. Build it
-3. Revert the profile's changes
+3. Revert the profile's changes, and put back the files it changed (see [Custom profiles](#custom-profiles))
 
 The batch stops at the first failed or canceled build. All builds go into the folder you pick, named
 `<package>_v<version>_<build number>_<profile name>` (`.apk` or `.aab` for single-file Android builds; split APKs, exported Gradle projects and Xcode projects are folders).

@@ -11,8 +11,10 @@ namespace EasyBuilder
     /// <summary>
     /// A build profile. To add your own settings, inherit from this class and override
     /// <see cref="ApplyProfile"/> and <see cref="RevertProfile"/> (calling the base versions), and optionally
-    /// <see cref="ConfigureBuildOptions"/> and <see cref="Validate"/>. Assets and files you change can be
-    /// registered with <see cref="TrackAsset"/> and <see cref="TrackFile"/> instead of reverting them by hand.
+    /// <see cref="ConfigureBuildOptions"/> and <see cref="Validate"/>. After each build, Easy Builder puts back
+    /// the asset files Unity saved while the profile was applied and built, and Unity's custom Android build files
+    /// (Gradle templates, manifests). For other changes, register what you change with <see cref="TrackAsset"/> and
+    /// <see cref="TrackFile"/> instead of reverting it by hand.
     /// </summary>
     [CreateAssetMenu(menuName = "Easy Builder/New Base Profile")]
     public class BaseBuildProfileSO : ScriptableObject, IBuildProfile

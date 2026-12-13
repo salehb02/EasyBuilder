@@ -1,14 +1,17 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace EasyBuilder
 {
     /// <summary>
     /// Records assets and files a profile is about to change: each asset's in-memory state and each file's exact
-    /// bytes on disk, so they can be put back byte for byte after the build.
+    /// bytes on disk, so they can be put back byte for byte after the build. While <see cref="RecordSaves"/> is on,
+    /// it also records each asset file just before Unity saves it.
     /// </summary>
     internal sealed class ProjectChangeTracker
     {
@@ -41,6 +44,36 @@ namespace EasyBuilder
             _files.Add((path, File.Exists(path) ? File.ReadAllBytes(path) : null));
         }
 
+        /// <summary>
+        /// Until <see cref="StopRecordingSaves"/>, records each asset file under Assets/ just before Unity saves it,
+        /// while the file still holds the original. Scenes are left out: Unity asks to reload an open scene whose file
+        /// changes. Only one tracker records at a time.
+        /// </summary>
+        public void RecordSaves() => SavedAssetRecorder.Tracker = this;
+
+        public void StopRecordingSaves()
+        {
+            if (SavedAssetRecorder.Tracker == this)
+                SavedAssetRecorder.Tracker = null;
+        }
+
+        internal void TrackSavedAsset(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/") || path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                // An asset created during the build has no original to go back to, and is kept.
+                if (File.Exists(path))
+                    TrackFile(path);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning($"[EasyBuilder] Couldn't record {path} before it was saved, so it won't be put back after the build: {e.Message}");
+            }
+        }
+
         /// <summary>Puts the tracked assets' in-memory state back, so the open editor sees the original values.</summary>
         public void RestoreInMemory()
         {
@@ -55,48 +88,70 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Writes the tracked files' original bytes back and reimports the ones that changed. Run it after saving:
-        /// Unity can serialize an asset slightly differently from the file it was loaded from.
+        /// Writes the tracked files' original bytes back and reimports the ones that changed, and returns their paths.
+        /// Run it after saving: Unity can serialize an asset slightly differently from the file it was loaded from.
+        /// Reimporting an asset also puts its original values back in memory.
         /// </summary>
-        public void RestoreFiles()
+        public List<string> RestoreFiles()
         {
-            var changed = false;
+            var restored = new List<string>();
 
             foreach (var (path, bytes) in _files)
             {
-                var exists = File.Exists(path);
-
-                if (bytes == null)
+                try
                 {
-                    if (!exists)
-                        continue;
-
-                    if (IsAssetPath(path))
-                        AssetDatabase.DeleteAsset(path);
-                    else
-                        File.Delete(path);
-
-                    changed = true;
-                    continue;
+                    if (RestoreFile(path, bytes))
+                        restored.Add(path);
                 }
-
-                if (exists && File.ReadAllBytes(path).SequenceEqual(bytes))
-                    continue;
-
-                var directory = Path.GetDirectoryName(path);
-
-                if (!string.IsNullOrEmpty(directory))
-                    Directory.CreateDirectory(directory);
-
-                File.WriteAllBytes(path, bytes);
-                changed = true;
-
-                if (IsAssetPath(path))
-                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    // Keep going: one locked file shouldn't leave the others changed.
+                    Debug.LogError($"[EasyBuilder] Couldn't put {path} back as it was before the build: {e.Message}");
+                }
             }
 
-            if (changed)
+            if (restored.Count > 0)
                 AssetDatabase.Refresh();
+
+            return restored;
+        }
+
+        // True when the file on disk had to be changed.
+        private static bool RestoreFile(string path, byte[] bytes)
+        {
+            var exists = File.Exists(path);
+
+            if (bytes == null)
+            {
+                if (!exists)
+                    return false;
+
+                // A file written without a refresh was never imported, so there's no asset to delete.
+                if (IsAssetPath(path) && AssetDatabase.DeleteAsset(path))
+                    return true;
+
+                File.Delete(path);
+
+                if (IsAssetPath(path) && File.Exists(path + ".meta"))
+                    File.Delete(path + ".meta");
+
+                return true;
+            }
+
+            if (exists && File.ReadAllBytes(path).SequenceEqual(bytes))
+                return false;
+
+            var directory = Path.GetDirectoryName(path);
+
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+
+            File.WriteAllBytes(path, bytes);
+
+            if (IsAssetPath(path))
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+
+            return true;
         }
 
         private static string Normalize(string path)
@@ -104,11 +159,28 @@ namespace EasyBuilder
             var projectRoot = ToForwardSlashes(Directory.GetCurrentDirectory()) + "/";
             path = ToForwardSlashes(path);
 
-            return path.StartsWith(projectRoot, System.StringComparison.OrdinalIgnoreCase) ? path.Substring(projectRoot.Length) : path;
+            return path.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase) ? path.Substring(projectRoot.Length) : path;
 
             static string ToForwardSlashes(string value) => value.Replace('\\', '/');
         }
 
         private static bool IsAssetPath(string path) => path.StartsWith("Assets/") || path.StartsWith("Packages/");
+    }
+
+    /// <summary>Hands each asset Unity is about to save to the tracker that is recording saves, if there is one.</summary>
+    internal sealed class SavedAssetRecorder : AssetModificationProcessor
+    {
+        internal static ProjectChangeTracker Tracker;
+
+        private static string[] OnWillSaveAssets(string[] paths)
+        {
+            var tracker = Tracker;
+
+            if (tracker != null)
+                foreach (var path in paths)
+                    tracker.TrackSavedAsset(path);
+
+            return paths;
+        }
     }
 }

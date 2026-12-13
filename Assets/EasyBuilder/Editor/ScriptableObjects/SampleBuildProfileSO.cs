@@ -10,9 +10,11 @@ namespace EasyBuilder
             // Call the base first: it records the current settings so they can be restored afterwards.
             base.ApplyProfile();
 
-            // Register what you're about to change; RevertProfile puts it back exactly as it was. For example:
-            // TrackAsset(myGameSettings);                            // a settings ScriptableObject
-            // TrackFile("Assets/Plugins/Android/mainTemplate.gradle"); // a file that isn't loaded as an asset
+            // Assets you change and save, and Unity's Android Gradle templates and manifests, are put back after the
+            // build automatically. Register anything else you're about to change; RevertProfile puts it back exactly
+            // as it was. For example:
+            // TrackAsset(myGameSettings);                     // an asset you change without saving it
+            // TrackFile("Assets/StreamingAssets/config.json"); // a file you write yourself
 
             // Your logic goes here...
         }
