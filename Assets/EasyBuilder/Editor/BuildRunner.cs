@@ -88,6 +88,12 @@ namespace EasyBuilder
 
             /// <summary>Set by <see cref="Run"/>: the release-notes file it wrote, or null.</summary>
             public string WrittenChangelogPath { get; internal set; }
+
+            /// <summary>
+            /// Set by <see cref="Run"/>: true when an <see cref="IPostProfileBuild"/> or <see cref="IPostBatchBuild"/> action
+            /// threw or couldn't be created.
+            /// </summary>
+            public bool PostBuildActionFailed { get; internal set; }
         }
 
         public sealed class ProfileResult
@@ -221,6 +227,8 @@ namespace EasyBuilder
 
             Directory.CreateDirectory(request.OutputFolder);
 
+            var actions = PostBuildActions.Load();
+
             // Before the snapshot, so the version stays in Player Settings when the snapshot is restored.
             request.Version?.Apply();
 
@@ -254,6 +262,9 @@ namespace EasyBuilder
                     var result = BuildProfile(profile, target, request);
                     results.Add(result);
 
+                    // After the profile is reverted, and not counted in its build time. An action that throws fails it.
+                    actions.RunAfterProfile(result);
+
                     if (result.Result != BuildResult.Succeeded)
                         break;
                 }
@@ -282,6 +293,9 @@ namespace EasyBuilder
                 Debug.Log(summary);
             else
                 Debug.LogError(summary);
+
+            actions.RunAfterBatch(request, results);
+            request.PostBuildActionFailed = actions.Failed;
 
             return results;
         }
@@ -623,7 +637,7 @@ namespace EasyBuilder
         /// Defaults to the window's Include Test Cases setting.</item>
         /// </list>
         /// Keystore passwords are read from the environment variables named in the keystore profile.
-        /// Exits with code 0 when every profile built and 1 otherwise.
+        /// Exits with code 0 when every profile built and every post-build action ran without an error, and 1 otherwise.
         /// </summary>
         public static void BuildFromCommandLine()
         {
@@ -794,7 +808,8 @@ namespace EasyBuilder
             }
 
             var results = Run(request);
-            return results.Count == request.Profiles.Count && results.All(result => result.Result == BuildResult.Succeeded);
+            return results.Count == request.Profiles.Count && results.All(result => result.Result == BuildResult.Succeeded) &&
+                   !request.PostBuildActionFailed;
         }
 
         private static string GetArgument(string[] args, string name)

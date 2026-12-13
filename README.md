@@ -66,6 +66,7 @@ Files installed through the Package Manager are read-only, including the sample 
 - Addressables content build and EDM4U Android dependency resolution, detected automatically
 - A results window at the end with each build's size and build time, and buttons to show the builds and open the changelog; or open the folder automatically
 - Changelog grouped by feat / fix / …, with detail levels, generation from git commits with an AI of your choice (Unity AI Assistant, Claude Code, Codex, Gemini), and an optional running `CHANGELOG.md`
+- **Post-build actions:** your own code after each build or after the whole batch, such as uploading the builds or messaging your team
 - Command-line entry point for CI
 
 ---
@@ -145,11 +146,64 @@ If your profile scripts live in their own assembly definition, add a reference t
 
 ---
 
+## **Post-build actions**
+To do something automatically after building, such as uploading, copying or installing the builds, or sending them
+and the changelog to your team, implement `IPostProfileBuild` (after each profile's build) or `IPostBatchBuild`
+(once after the whole batch) in an editor script. Easy Builder finds the class on its own, both in the window and on
+CI, so there's nothing to register:
+
+```csharp
+using System.Collections.Generic;
+using EasyBuilder;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+
+public class MyPostBuildActions : IPostProfileBuild, IPostBatchBuild
+{
+    public int callbackOrder => 0; // when there are several actions, lower runs first
+
+    // After each profile's build.
+    public void OnPostProfileBuild(BuildRunner.ProfileResult result)
+    {
+        if (result.Result != BuildResult.Succeeded)
+            return;
+
+        Debug.Log($"{result.ProfileName}: {result.OutputPath}");
+        // upload or install result.OutputPath...
+    }
+
+    // Once, after the whole batch.
+    public void OnPostBatchBuild(BuildRunner.Request request, IReadOnlyList<BuildRunner.ProfileResult> results)
+    {
+        // send the builds and request.WrittenChangelogPath to your team...
+    }
+}
+```
+
+- **After each profile** runs once Easy Builder is done with that profile: the build is on disk and the profile's
+  changes are reverted. It also runs for a build that failed or was canceled, so check `result.Result`. The result
+  has the profile (`Profile`, `ProfileName`), the build's `OutputPath` (a file, or a folder for split APKs and
+  exported projects), `TotalSize`, `Duration` and the `Error`. The action's own time isn't counted in the build time,
+  and what the action itself changes in the project is kept.
+- **After the batch** runs once the project settings are restored and the changelog is written. `results` has the
+  profiles that were built, in order (fewer than requested when the batch stopped early), and `request` has the
+  `OutputFolder`, the `Version` and the changelog file (`WrittenChangelogPath`, or null).
+- Easy Builder creates one instance of the class per batch, so a class that implements both can collect each profile's
+  result and act on all of them at the end. It needs a constructor without parameters, and can't be a
+  `ScriptableObject` or `MonoBehaviour`.
+- If an action throws after a profile's build, that profile counts as failed with the action's error, and the batch
+  stops. If an action throws after the batch, the error is logged. Either way, on CI Unity exits with code 1.
+- Actions run in the editor, which waits for them to finish.
+- If the script lives in its own assembly definition, add a reference to `EasyBuilder.Editor`.
+
+---
+
 ## **Multi-Profile Build**
 The window builds every selected profile in order:
 1. Apply the profile
 2. Build it
 3. Revert the profile's changes, and put back the files it changed (see [Custom profiles](#custom-profiles))
+4. Run your [post-build actions](#post-build-actions)
 
 The batch stops at the first failed or canceled build. All builds go into the folder you pick, named
 `<package>_v<version>_<build number>_<profile name>` (`.apk` or `.aab` for single-file Android builds; split APKs, exported Gradle projects and Xcode projects are folders).
@@ -323,7 +377,7 @@ git log $(git describe --tags --abbrev=0)..HEAD --no-merges --pretty=format:"%s"
 Unity ... -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine -ebOutput Builds -ebChangelogFile notes.md -ebChangelogHistory CHANGELOG.md
 ```
 
-Unity exits with code 0 when every profile built and 1 otherwise.
+Unity exits with code 0 when every profile built and every [post-build action](#post-build-actions) ran without an error, and 1 otherwise.
 
 ---
 
