@@ -144,6 +144,35 @@ undo yourself in `RevertProfile`.
 You can also override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 If your profile scripts live in their own assembly definition, add a reference to `EasyBuilder.Editor`.
 
+### **Profile defines in build callbacks**
+A profile's **Extra Scripting Defines** reach the player's scripts only: editor code, including Unity's build
+callbacks, is compiled without them, so `#if` can't tell which profile is building. While Easy Builder builds a
+profile, ask `BuildRunner` instead:
+
+- `BuildRunner.ActiveProfile`: the profile being built, from just before it is applied until after it is reverted;
+  `null` at any other time.
+- `BuildRunner.IsDefineActive("GOOGLE_PLAY")`: whether that profile adds the define.
+- `BuildRunner.ActiveScriptingDefines`: all of its extra defines.
+
+```csharp
+using EasyBuilder;
+using UnityEditor.Android;
+
+// Leaves an SDK's entries out of the Gradle project of the profiles that define GOOGLE_PLAY.
+public class GooglePlayGradleCleanup : IPostGenerateGradleAndroidProject
+{
+    public int callbackOrder => 100;
+
+    public void OnPostGenerateGradleAndroidProject(string unityLibraryPath)
+    {
+        if (!BuildRunner.IsDefineActive("GOOGLE_PLAY"))
+            return;
+
+        // edit unityLibraryPath/build.gradle, the manifest...
+    }
+}
+```
+
 ---
 
 ## **Post-build actions**
