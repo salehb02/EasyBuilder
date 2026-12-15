@@ -141,6 +141,20 @@ saves, and then writes the original bytes back, so the tracked files end up exac
 exist is deleted again). An asset the profile creates is kept unless you track its path first; anything else you
 undo yourself in `RevertProfile`.
 
+### **Check Player Scripts**
+The editor never compiles code behind a define only a profile adds (`#if STORE_GOOGLE`), so a mistake there shows up
+only when that profile is built. **Check Player Scripts**, in the profile's **Build** section or its context menu,
+compiles the player scripts for the active build target with the profile's defines, without building, and lists any
+errors in the Console. It takes seconds. On CI, run it before building:
+
+```
+Unity -batchmode -projectPath . -buildTarget Android ^
+      -executeMethod EasyBuilder.PlayerScriptsCheck.CheckFromCommandLine ^
+      -ebProfiles "Assets/Profiles/Store.asset;Assets/Profiles/Demo.asset"
+```
+
+Unity exits with code 0 when every profile's scripts compiled, and 1 otherwise.
+
 You can also override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 If your profile scripts live in their own assembly definition, add a reference to `EasyBuilder.Editor`.
 

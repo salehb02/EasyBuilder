@@ -246,6 +246,9 @@ namespace EasyBuilder
             defines.style.marginTop = 6;
             section.Add(defines);
             section.Add(CreateHint("Added to the project's define symbols for this profile's build only, e.g. STORE_GOOGLE."));
+            section.Add(CreateButtonRow(("Check Player Scripts",
+                "Compile the player scripts with this profile's defines, without building, to find errors in code behind them.",
+                () => PlayerScriptsCheck.Check(targets.OfType<BaseBuildProfileSO>()))));
 
             return section;
         }
