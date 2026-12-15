@@ -420,6 +420,9 @@ namespace EasyBuilder
                 result.OutputPath = options.locationPathName;
                 ActiveScriptingDefines = options.extraScriptingDefines ?? Array.Empty<string>();
 
+                // After the defines are final, so plugins whose Define Constraints exclude them are left out.
+                PluginDefineConstraints.Register();
+
                 Debug.Log($"[EasyBuilder] Building '{profile.name}' to {options.locationPathName}");
 
                 var report = BuildPipeline.BuildPlayer(options);

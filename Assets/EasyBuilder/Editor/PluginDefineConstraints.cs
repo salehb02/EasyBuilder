@@ -1,0 +1,62 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build;
+
+namespace EasyBuilder
+{
+    /// <summary>
+    /// Lets a profile's Extra Scripting Defines leave native plugins (.aar, .jar, .so, .dll and so on) out of its
+    /// build through their Define Constraints. Unity checks a plugin's constraints against the project's scripting
+    /// defines only, not the extra defines a build is given, so a plugin constrained to <c>!GOOGLE_PLAY</c> was still
+    /// packed into a build whose profile defines GOOGLE_PLAY.
+    ///
+    /// Before each profile's build, every plugin with Define Constraints gets an include check that evaluates them
+    /// against the project's defines plus the profile's (<see cref="BuildRunner.ActiveScriptingDefines"/>). Outside an
+    /// Easy Builder build it doesn't change anything. It can only leave a plugin out: Unity still checks the
+    /// constraints against the project's defines itself, so a plugin that needs a define only a profile adds stays out.
+    /// </summary>
+    internal static class PluginDefineConstraints
+    {
+        /// <summary>Adds the include check to every plugin that has Define Constraints.</summary>
+        internal static void Register()
+        {
+            foreach (var plugin in PluginImporter.GetAllImporters())
+            {
+                var constraints = plugin.DefineConstraints;
+
+                if (constraints == null || constraints.Length == 0)
+                    continue;
+
+                plugin.SetIncludeInBuildDelegate(_ => IsIncluded(constraints));
+            }
+        }
+
+        private static bool IsIncluded(string[] constraints)
+        {
+            if (BuildRunner.ActiveProfile == null)
+                return true;
+
+            var defines = new HashSet<string>(BuildRunner.ActiveScriptingDefines);
+            PlayerSettings.GetScriptingDefineSymbols(BuildRunner.ActiveNamedTarget, out var projectDefines);
+            defines.UnionWith(projectDefines);
+
+            return Satisfies(constraints, defines);
+        }
+
+        /// <summary>
+        /// Every constraint must hold. One holds when any of its <c>||</c> alternatives does: <c>NAME</c> when the
+        /// define is set, <c>!NAME</c> when it isn't.
+        /// </summary>
+        internal static bool Satisfies(IEnumerable<string> constraints, ISet<string> defines) =>
+            constraints
+                .Where(constraint => !string.IsNullOrWhiteSpace(constraint))
+                .All(constraint => constraint
+                    .Split(new[] { "||" }, StringSplitOptions.None)
+                    .Select(alternative => alternative.Trim())
+                    .Any(alternative => alternative.StartsWith("!")
+                        ? !defines.Contains(alternative.Substring(1).Trim())
+                        : defines.Contains(alternative)));
+    }
+}
