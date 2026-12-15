@@ -210,7 +210,8 @@ namespace EasyBuilder
             return scenes.Where(scene => scene != null).Select(AssetDatabase.GetAssetPath).ToArray();
         }
 
-        private string[] GetExtraScriptingDefines() =>
+        /// <summary>The scripting defines this profile adds to its build (its Extra Scripting Defines).</summary>
+        public string[] GetExtraScriptingDefines() =>
             (extraScriptingDefines ?? Array.Empty<string>())
             .Select(define => define?.Trim())
             .Where(define => !string.IsNullOrEmpty(define))

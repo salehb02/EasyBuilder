@@ -109,6 +109,28 @@ namespace EasyBuilder
 
         public static BuildTarget ActiveTarget => EditorUserBuildSettings.activeBuildTarget;
 
+        /// <summary>
+        /// The profile Easy Builder is building, from just before it is applied until after it is reverted and its
+        /// files are put back; null at any other time. Build callbacks (IPreprocessBuildWithReport,
+        /// IPostGenerateGradleAndroidProject, IProcessSceneWithReport and the like) can use it to act only for
+        /// some profiles.
+        /// </summary>
+        public static BaseBuildProfileSO ActiveProfile { get; private set; }
+
+        /// <summary>
+        /// The extra scripting defines of the profile being built (<see cref="ActiveProfile"/>), empty when none is.
+        /// Until <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> runs, these are the profile's own Extra
+        /// Scripting Defines; from then on, the defines its build options ended up with.
+        /// </summary>
+        public static IReadOnlyList<string> ActiveScriptingDefines { get; private set; } = Array.Empty<string>();
+
+        /// <summary>
+        /// Whether the profile being built adds <paramref name="define"/> to its scripting defines. These defines
+        /// reach the player's scripts only, not editor code, so a build callback asks here instead of using #if.
+        /// </summary>
+        public static bool IsDefineActive(string define) =>
+            !string.IsNullOrEmpty(define) && ActiveScriptingDefines.Contains(define.Trim());
+
         public static NamedBuildTarget ActiveNamedTarget =>
             NamedBuildTarget.FromBuildTargetGroup(BuildPipeline.GetBuildTargetGroup(ActiveTarget));
 
@@ -375,6 +397,9 @@ namespace EasyBuilder
 
                 changes.RecordSaves();
 
+                ActiveProfile = profile;
+                ActiveScriptingDefines = profile.GetExtraScriptingDefines();
+
                 profile.ApplyProfile();
 
                 if (target == BuildTarget.Android && request.ForceResolveAndroidDependencies &&
@@ -393,6 +418,7 @@ namespace EasyBuilder
                 var options = CreateBuildOptions(target, profile, request.OutputFolder);
                 profile.ConfigureBuildOptions(ref options);
                 result.OutputPath = options.locationPathName;
+                ActiveScriptingDefines = options.extraScriptingDefines ?? Array.Empty<string>();
 
                 Debug.Log($"[EasyBuilder] Building '{profile.name}' to {options.locationPathName}");
 
@@ -429,6 +455,8 @@ namespace EasyBuilder
                 }
 
                 PutBackChanges(profile, changes);
+                ActiveProfile = null;
+                ActiveScriptingDefines = Array.Empty<string>();
                 result.Duration = stopwatch.Elapsed;
             }
 
