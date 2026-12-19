@@ -54,6 +54,18 @@ namespace EasyBuilder
             return button;
         }
 
+        /// <summary>
+        /// Dimmed hint text in an empty text field, hidden while typing. Text field placeholders arrived in Unity 6, so on
+        /// Unity 2022.3 the field is simply left empty.
+        /// </summary>
+        public static void SetPlaceholder(TextField field, string text)
+        {
+#if UNITY_6000_0_OR_NEWER
+            field.textEdition.placeholder = text;
+            field.textEdition.hidePlaceholderOnFocus = true;
+#endif
+        }
+
         /// <summary>True while the element, or a part of it such as a text field's input, has keyboard focus.</summary>
         public static bool HasFocus(VisualElement element) =>
             element.focusController?.focusedElement is VisualElement focused && (focused == element || element.Contains(focused));

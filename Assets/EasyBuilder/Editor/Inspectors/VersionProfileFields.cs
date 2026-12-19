@@ -72,8 +72,7 @@ namespace EasyBuilder
                 tooltip = "Optional. Tells the AI what to focus on when you click Generate, e.g. \"Only the shop and inventory changes\", " +
                           "\"Leave out the editor tools\" or \"Write it for testers\". The notes keep the usual one-change-per-line format.",
             };
-            instructionsField.textEdition.placeholder = "Optional, e.g. only the shop changes";
-            instructionsField.textEdition.hidePlaceholderOnFocus = true;
+            SetPlaceholder(instructionsField, "Optional, e.g. only the shop changes");
             instructionsField.style.whiteSpace = WhiteSpace.Normal;
             Add(instructionsField);
 
@@ -81,8 +80,7 @@ namespace EasyBuilder
             Add(_cantGenerateInfo);
 
             var notesField = new TextField { multiline = true, isDelayed = true, bindingPath = VersionProfileSO.NotesProperty };
-            notesField.textEdition.placeholder = "feat: New shop\nfix(ui): Button overlap\n\nOne change per line, or Generate them.";
-            notesField.textEdition.hidePlaceholderOnFocus = true;
+            SetPlaceholder(notesField, "feat: New shop\nfix(ui): Button overlap\n\nOne change per line, or Generate them.");
             notesField.style.minHeight = 80;
             notesField.style.marginTop = 4;
             notesField.style.whiteSpace = WhiteSpace.Normal;
@@ -102,9 +100,8 @@ namespace EasyBuilder
             _testCasesGroup.Add(testCasesLabel);
 
             var testCasesField = new TextField { multiline = true, isDelayed = true, bindingPath = VersionProfileSO.TestCasesProperty };
-            testCasesField.textEdition.placeholder = "- Buy an item in the shop: coins go down and the item is in the inventory\n" +
-                                                     "- Open the settings menu: every button works\n\nOne test case per line, or Generate them.";
-            testCasesField.textEdition.hidePlaceholderOnFocus = true;
+            SetPlaceholder(testCasesField, "- Buy an item in the shop: coins go down and the item is in the inventory\n" +
+                                           "- Open the settings menu: every button works\n\nOne test case per line, or Generate them.");
             testCasesField.style.minHeight = 80;
             testCasesField.style.whiteSpace = WhiteSpace.Normal;
             _testCasesGroup.Add(testCasesField);
@@ -182,8 +179,7 @@ namespace EasyBuilder
         private VisualElement CreateRevisionField(string propertyName, string placeholder, string tooltip)
         {
             var field = new TextField { isDelayed = true, bindingPath = propertyName, tooltip = tooltip };
-            field.textEdition.placeholder = placeholder;
-            field.textEdition.hidePlaceholderOnFocus = true;
+            SetPlaceholder(field, placeholder);
             field.style.flexGrow = 1;
             field.style.flexShrink = 1;
             field.style.minWidth = 60;

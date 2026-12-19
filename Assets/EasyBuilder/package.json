@@ -2,9 +2,12 @@
   "name": "com.salehb02.easybuilder",
   "version": "2.5.0",
   "displayName": "Easy Builder",
-  "description": "Build several profiles in one click: each profile applies its package name, title, icons, scenes and defines, builds, and restores the project settings afterwards. Strip profiles leave SDKs, files, Gradle dependencies and manifest entries out of a build and check the build for them. Includes keystore management and a command-line entry point for CI.",
+  "description": "Build several profiles in one click: each profile applies its package name, title, icons, scenes and defines, builds, and restores the project settings afterwards. Strip profiles leave SDKs, files, Gradle dependencies and manifest entries out of a build and check the build for them. Also keeps one version asset per release with its changelog, which an AI can write from your git commits, manages keystores, and has command-line entry points for CI.",
   "unity": "2022.3",
   "license": "GPL-3.0-only",
+  "documentationUrl": "https://github.com/salehb02/EasyBuilder#readme",
+  "changelogUrl": "https://github.com/salehb02/EasyBuilder/releases",
+  "licensesUrl": "https://github.com/salehb02/EasyBuilder/blob/main/LICENSE",
   "author": {
     "name": "DevDude",
     "url": "https://github.com/salehb02"
@@ -16,7 +19,9 @@
   "keywords": [
     "build",
     "android",
+    "ios",
     "keystore",
+    "changelog",
     "ci"
   ]
 }

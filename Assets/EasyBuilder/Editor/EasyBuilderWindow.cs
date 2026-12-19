@@ -518,8 +518,7 @@ namespace EasyBuilder
                 bindingPath = EasyBuilderSettings.OutputFolderProperty,
                 tooltip = "Where builds are written. Leave empty to be asked when you build.",
             };
-            outputField.textEdition.placeholder = "Ask when building";
-            outputField.textEdition.hidePlaceholderOnFocus = true;
+            SetPlaceholder(outputField, "Ask when building");
             outputField.RegisterValueChangedCallback(_ => RefreshValidation());
 
             var row = WithSideButtons(outputField, ("Browse…", "Choose the folder builds are written to.", BrowseOutputFolder));

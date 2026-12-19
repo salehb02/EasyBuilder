@@ -42,7 +42,7 @@ Or add it to `Packages/manifest.json` yourself:
 
 To pin a specific version, add a release tag to the end of the URL, for example `…?path=/Assets/EasyBuilder#v2.5`. Without a tag you get the latest commit on the default branch; to update, click **Update** in the Package Manager, or remove and re-add the package.
 
-Files installed through the Package Manager are read-only, including the sample profile. Create your own profiles with **Create → Easy Builder → New Base Profile** and keystores with **Create → Easy Builder → New Keystore Profile**, or use **Add Profile ▾ → New Profile…**, **New…** next to the keystore field and **New Version** in the window. New versions are saved in `Assets/Versions` (or next to your existing ones).
+Files installed through the Package Manager are read-only, including the sample profile and keystore. Create your own profiles with **Create → Easy Builder → New Base Profile** and keystores with **Create → Easy Builder → New Keystore Profile**, or use **Add Profile ▾ → New Profile…**, **New…** next to the keystore field and **New Version** in the window. New versions are saved in `Assets/Versions` (or next to your existing ones).
 
 ### **Optional setup**
 - **Addressables** and **External Dependency Manager (EDM4U)** are detected automatically; see [Addressables and EDM4U](#addressables-and-edm4u).
@@ -86,7 +86,8 @@ Profiles are `ScriptableObject` assets. Create one with **Create → Easy Builde
 
 ### **What gets put back after a build**
 After every build, however it ended, Easy Builder puts back what the profile changed:
-- **Player settings** that the base profile changes: package name, product name, icons, AAB/split settings and keystore.
+- **Player settings** that the profile and the keystore profile change: package name, product name, icons, AAB/split
+  settings and the keystore.
 - **Assets saved during the build.** Every asset file under `Assets/` that Unity saves while the profile is applied
   and built is written back byte for byte and reimported, so the editor shows the original values too: your own
   settings assets, the Addressables settings with their active profile, an SDK's settings asset (such as its game
@@ -103,8 +104,8 @@ After every build, however it ended, Easy Builder puts back what the profile cha
 - **Assets and files tracked** with `TrackAsset` and `TrackFile` by a [custom profile](#custom-profiles) or a
   [strip step](#your-own-steps).
 
-The Console lists each file that was put back this way, so you can see what a profile left changed. For anything
-else, a custom profile tracks it itself; see [Custom profiles](#custom-profiles).
+The Console lists each file that was put back, so you can see what a profile changed. Anything else a custom profile
+changes, it tracks or undoes itself; see [Custom profiles](#custom-profiles).
 
 ### **Scripting defines**
 A profile's **Extra Scripting Defines** are added to the project's defines for its build only. They leave out:
@@ -405,7 +406,7 @@ After the batch, Easy Builder writes your notes, grouped and sorted, to `<produc
   | Demo | `com.company.game_v1.2.0_46_Demo.aab` | 44.0 MB | 2:50 |
   ```
 - The file is written whenever at least one profile builds. With no notes, it only has the Builds table.
-- The notes are saved in the version asset. The detail level, history file, AI choice and timeout are the same for every version, and are saved per user in `UserSettings/EasyBuilderSettings.asset`, like the profile selection.
+- The notes are saved in the version asset. The detail level, language, Include Test Cases, history file, AI choice and timeout are the same for every version, and are saved per user in `UserSettings/EasyBuilderSettings.asset`, like the profile selection.
 
 ### **Auto Generate**
 Pick an AI in the **AI** list under **Options** in the Version section, then click **Generate** next to the version's commit range. The list always shows every supported AI; one that isn't installed is marked *(not installed)*, with a note on how to install it, and can't be used until it is.
