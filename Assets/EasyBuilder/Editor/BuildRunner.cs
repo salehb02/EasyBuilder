@@ -431,7 +431,18 @@ namespace EasyBuilder
 
                 Debug.Log($"[EasyBuilder] Building '{profile.name}' to {options.locationPathName}");
 
-                var report = BuildPipeline.BuildPlayer(options);
+                BuildReport report;
+                PluginDefineConstraints.BuildingPlayer = true;
+
+                try
+                {
+                    report = BuildPipeline.BuildPlayer(options);
+                }
+                finally
+                {
+                    PluginDefineConstraints.BuildingPlayer = false;
+                }
+
                 result.Result = report.summary.result;
 
                 if (result.Result == BuildResult.Succeeded && IsSplitApkFolder(target, result.OutputPath))

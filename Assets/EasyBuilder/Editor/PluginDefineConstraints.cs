@@ -36,9 +36,17 @@ namespace EasyBuilder
             }
         }
 
+        /// <summary>
+        /// Whether the player is being built. The include check applies then only: Unity keeps it for the rest of the
+        /// editor session, and the Addressables content build compiles the player scripts without the profile's
+        /// defines, so leaving a plugin out there broke that compile (code behind <c>#if !GOOGLE_PLAY</c> without the
+        /// plugin it uses) from the second build of a session on.
+        /// </summary>
+        internal static bool BuildingPlayer { get; set; }
+
         private static bool IsIncluded(string path, string[] constraints)
         {
-            if (BuildRunner.ActiveProfile == null)
+            if (BuildRunner.ActiveProfile == null || !BuildingPlayer)
                 return true;
 
             if (StripRunner.IsPluginExcluded(path))

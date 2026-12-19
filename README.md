@@ -167,7 +167,8 @@ Unity checks a native plugin's **Define Constraints** (in its import settings) a
 defines, not a build's extra defines. Easy Builder checks them against the profile's defines too, so a profile can
 leave a plugin out: an Android library constrained to `!GOOGLE_PLAY` isn't packed into the builds of profiles that
 define `GOOGLE_PLAY`. This only leaves plugins out; one that needs a define only a profile adds stays excluded, as
-Unity also checks the project's defines.
+Unity also checks the project's defines. It applies while the player is built, not during the Addressables content
+build, which compiles the player scripts without the profile's defines.
 
 ### **Profile defines in build callbacks**
 A profile's **Extra Scripting Defines** reach the player's scripts only: editor code, including Unity's build
