@@ -100,6 +100,8 @@ After every build, however it ended, Easy Builder puts back what the profile cha
   undoes what the Android dependency resolve wrote into them for the build; Easy Builder resolves again before the
   next one.
 - **What its strip profiles changed:** files moved out of the project come back, and the steps are undone.
+- **Assets and files tracked** with `TrackAsset` and `TrackFile` by a [custom profile](#custom-profiles) or a
+  [strip step](#your-own-steps).
 
 The Console lists each file that was put back this way, so you can see what a profile left changed. For anything
 else, a custom profile tracks it itself; see [Custom profiles](#custom-profiles).
@@ -172,10 +174,10 @@ public class MyProfileSO : BaseBuildProfileSO
 
     public override void ApplyProfile()
     {
-        base.ApplyProfile(); // call first: it records the settings to restore
+        base.ApplyProfile(); // call first: it applies the package name, title, icons and so on
 
         // Saved assets and the Gradle templates are put back after the build on their own.
-        // Register anything else before you change it; RevertProfile restores it.
+        // Register anything else before you change it; Easy Builder puts it back after the build.
         TrackFile("Assets/StreamingAssets/config.json");
 
         // apply your changes, for example:
@@ -197,10 +199,10 @@ public class MyProfileSO : BaseBuildProfileSO
 Most changes are put back on their own (see [What gets put back after a build](#what-gets-put-back-after-a-build)).
 For anything else, call `TrackAsset` or `TrackFile` in `ApplyProfile` before making the change. `TrackAsset` records
 an asset's in-memory state and its file, for a change you don't mark dirty; `TrackFile` records any file by path (files
-you write yourself, files in an `.androidlib` folder, files outside `Assets`). `RevertProfile` restores the assets,
-saves, and then writes the original bytes back, so the tracked files end up exactly as they were (a file that didn't
-exist is deleted again). An asset the profile creates is kept unless you track its path first; anything else you
-undo yourself in `RevertProfile`.
+you write yourself, files in an `.androidlib` folder, files outside `Assets`). After `RevertProfile`, Easy Builder
+restores the assets, saves, and then writes the original bytes back, so the tracked files end up exactly as they were (a
+file that didn't exist is deleted again). They are only recorded while Easy Builder builds the profile. An asset the
+profile creates is kept unless you track its path first; anything else you undo yourself in `RevertProfile`.
 
 Override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 
@@ -553,6 +555,9 @@ Defines leave out.
   `PlayerSettings.Android.useCustomKeystore = false` yourself. The `IBuildProfile` interface is gone.
 - The **New Sample Profile** menu item and the *Sample Build Profile SO* asset are gone. Profiles made with that menu
   item still load.
+- Easy Builder puts back the Player Settings and what `TrackAsset` and `TrackFile` recorded once `RevertProfile` has
+  run, instead of `base.RevertProfile()` doing it. They are only recorded while Easy Builder builds the profile, so
+  calling `ApplyProfile` from your own code no longer records anything to put back.
 
 ### **From v2.1 and earlier**
 - Notes written in the window before v2.2 move into the first version you create.

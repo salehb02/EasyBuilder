@@ -9,11 +9,11 @@ using UnityEngine;
 namespace EasyBuilder
 {
     /// <summary>
-    /// A build profile. To add your own settings, inherit from this class and override
-    /// <see cref="ApplyProfile"/> and <see cref="RevertProfile"/> (calling the base versions), and optionally
-    /// <see cref="ConfigureBuildOptions"/> and <see cref="Validate"/>. After each build, Easy Builder puts back
-    /// the asset files Unity saved while the profile was applied and built, and Unity's custom Android build files
-    /// (Gradle templates, manifests). For other changes, register what you change with <see cref="TrackAsset"/> and
+    /// A build profile. To add your own settings, inherit from this class and override <see cref="ApplyProfile"/>
+    /// (calling the base version first), and optionally <see cref="RevertProfile"/>, <see cref="ConfigureBuildOptions"/>
+    /// and <see cref="Validate"/>. After each build, Easy Builder puts back the Player Settings, the asset files Unity
+    /// saved while the profile was applied and built, and Unity's custom Android build files (Gradle templates,
+    /// manifests). For other changes, register what you change with <see cref="TrackAsset"/> and
     /// <see cref="TrackFile"/> instead of reverting it by hand.
     /// </summary>
     [CreateAssetMenu(menuName = "Easy Builder/New Base Profile")]
@@ -52,19 +52,13 @@ namespace EasyBuilder
                  "The build is checked for them afterwards.")]
         [SerializeField] private StripProfileSO[] stripProfiles = Array.Empty<StripProfileSO>();
 
-        [NonSerialized] private BuildSettingsSnapshot _snapshot;
-        [NonSerialized] private ProjectChangeTracker _tracker;
-
         /// <summary>
-        /// Applies this profile's settings. Overrides should call the base version first: it records the
-        /// current settings so <see cref="RevertProfile"/> can restore them.
+        /// Applies this profile's settings for its build. Overrides should call the base version first, then make their
+        /// own changes. Easy Builder puts the Player Settings back after the build.
         /// </summary>
         public virtual void ApplyProfile()
         {
             var target = BuildRunner.ActiveTarget;
-
-            // If an earlier apply was never reverted, keep its snapshot: it holds the real originals.
-            _snapshot ??= BuildSettingsSnapshot.Capture(BuildRunner.ActiveNamedTarget);
 
             Debug.Log($"[EasyBuilder] Applying profile '{name}'...");
 
@@ -90,43 +84,39 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Restores the settings recorded by <see cref="ApplyProfile"/>. Overrides should undo their own
-        /// changes and then call the base version.
+        /// Undoes what an override of <see cref="ApplyProfile"/> changed without tracking it. Runs after the build, however
+        /// it ended; Easy Builder then puts back the Player Settings, the tracked assets and files, and the assets saved
+        /// during the build. The base version does nothing.
         /// </summary>
         public virtual void RevertProfile()
         {
-            var snapshot = _snapshot;
-            var tracker = _tracker;
-            _snapshot = null;
-            _tracker = null;
-
-            if (snapshot == null && tracker == null)
-                return;
-
-            snapshot?.Restore();
-
-            if (tracker != null)
-                tracker.Restore();
-            else
-                AssetDatabase.SaveAssets();
-
-            Debug.Log($"[EasyBuilder] Reverted profile '{name}'.");
         }
 
         /// <summary>
-        /// Records an asset before this profile changes it: its in-memory state and its file's bytes.
-        /// <see cref="RevertProfile"/> puts both back, so the asset ends up exactly as it was. Call it from
-        /// <see cref="ApplyProfile"/> before making the change.
+        /// Records an asset before this profile changes it: its in-memory state and its file's bytes. After the build,
+        /// Easy Builder puts both back, so the asset ends up exactly as it was. Call it from <see cref="ApplyProfile"/>
+        /// before making the change.
         /// </summary>
-        protected void TrackAsset(UnityEngine.Object asset) => (_tracker ??= new ProjectChangeTracker()).TrackAsset(asset);
+        protected void TrackAsset(UnityEngine.Object asset) => BuildChanges(nameof(TrackAsset))?.TrackAsset(asset);
 
         /// <summary>
-        /// Records a file's bytes before this profile changes it, for files that aren't loaded as assets (Gradle
-        /// templates, manifests, files outside Assets). The path is relative to the project folder or absolute.
-        /// <see cref="RevertProfile"/> writes the bytes back, or deletes the file if it didn't exist. Call it from
-        /// <see cref="ApplyProfile"/> before making the change.
+        /// Records a file's bytes before this profile changes it, for files that aren't loaded as assets (files you write
+        /// yourself, files outside Assets). The path is relative to the project folder or absolute. After the build, Easy
+        /// Builder writes the bytes back, or deletes the file if it didn't exist. Call it from <see cref="ApplyProfile"/>
+        /// before making the change.
         /// </summary>
-        protected void TrackFile(string path) => (_tracker ??= new ProjectChangeTracker()).TrackFile(path);
+        protected void TrackFile(string path) => BuildChanges(nameof(TrackFile))?.TrackFile(path);
+
+        // Tracked changes are put back after the build, so they can only be recorded while Easy Builder builds this profile.
+        private ProjectChangeTracker BuildChanges(string method)
+        {
+            if (BuildRunner.ActiveProfile == this && BuildRunner.ActiveChanges != null)
+                return BuildRunner.ActiveChanges;
+
+            Debug.LogWarning($"[EasyBuilder] '{name}': {method} only records changes while Easy Builder builds this profile, " +
+                             "so this change won't be put back.");
+            return null;
+        }
 
         /// <summary>
         /// Adjusts the options this profile is built with. Called after <see cref="ApplyProfile"/>.

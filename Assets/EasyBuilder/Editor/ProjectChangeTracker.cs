@@ -9,18 +9,16 @@ using Object = UnityEngine.Object;
 namespace EasyBuilder
 {
     /// <summary>
-    /// Records assets and files a profile is about to change: each asset's in-memory state and each file's exact
-    /// bytes on disk, so they can be put back byte for byte after the build. While <see cref="RecordSaves"/> is on,
-    /// it also records each asset file just before Unity saves it.
+    /// What one profile's build changes, so it can be put back byte for byte afterwards: the assets and files the profile
+    /// and its strip steps track (each asset's in-memory state and each file's exact bytes on disk), and, while
+    /// <see cref="RecordSaves"/> is on, each asset file just before Unity saves it. <see cref="BuildRunner"/> makes one
+    /// for each profile it builds.
     /// </summary>
     internal sealed class ProjectChangeTracker
     {
         private readonly List<(Object asset, string json)> _assets = new();
         private readonly List<(string path, byte[] bytes)> _files = new();
         private DateTime _recordingSinceUtc;
-
-        /// <summary>Whether anything was tracked, so there is something to put back.</summary>
-        public bool IsEmpty => _assets.Count == 0 && _files.Count == 0;
 
         public void TrackAsset(Object asset)
         {
@@ -49,7 +47,7 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Until <see cref="StopRecordingSaves"/>, records each asset file under Assets/ just before Unity saves it,
+        /// Until <see cref="Restore"/>, records each asset file under Assets/ just before Unity saves it,
         /// while the file still holds the original. Scenes are left out: Unity asks to reload an open scene whose file
         /// changes. So are files created or rewritten after recording started: see <see cref="TrackSavedAsset"/>.
         /// Only one tracker records at a time.
@@ -60,7 +58,7 @@ namespace EasyBuilder
             SavedAssetRecorder.Tracker = this;
         }
 
-        public void StopRecordingSaves()
+        private void StopRecordingSaves()
         {
             if (SavedAssetRecorder.Tracker == this)
                 SavedAssetRecorder.Tracker = null;
@@ -95,14 +93,28 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Puts everything tracked back: the assets in memory, then saves, then the files' original bytes (saving can write
-        /// a tracked file that differs from the original in bytes, so the files come last).
+        /// Puts everything back and returns the files that had to change: first the tracked assets in memory, then saves
+        /// (recording, just before, the files of changes still only in memory) and stops recording, then writes the
+        /// original bytes of every recorded file back. Saving can write a file that differs from the original in bytes,
+        /// so the files come last.
         /// </summary>
-        public void Restore()
+        public List<string> Restore()
         {
-            RestoreInMemory();
-            AssetDatabase.SaveAssets();
-            RestoreFiles();
+            try
+            {
+                RestoreInMemory();
+                AssetDatabase.SaveAssets();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e); // The files are still put back.
+            }
+            finally
+            {
+                StopRecordingSaves();
+            }
+
+            return RestoreFiles();
         }
 
         /// <summary>Puts the tracked assets' in-memory state back, so the open editor sees the original values.</summary>
@@ -123,7 +135,7 @@ namespace EasyBuilder
         /// Run it after saving: Unity can serialize an asset slightly differently from the file it was loaded from.
         /// Reimporting an asset also puts its original values back in memory.
         /// </summary>
-        public List<string> RestoreFiles()
+        private List<string> RestoreFiles()
         {
             var restored = new List<string>();
 

@@ -124,6 +124,12 @@ namespace EasyBuilder
         public static BaseBuildProfileSO ActiveProfile { get; private set; }
 
         /// <summary>
+        /// What the profile being built changed, recorded to be put back after its build: the files the profile and its
+        /// strip steps track, and every asset file Unity saves meanwhile. Null when no profile is being built.
+        /// </summary>
+        internal static ProjectChangeTracker ActiveChanges { get; private set; }
+
+        /// <summary>
         /// The extra scripting defines of the profile being built (<see cref="ActiveProfile"/>), empty when none is.
         /// Until <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> runs, these are the profile's Extra Scripting
         /// Defines; from then on, the defines its build options ended up with.
@@ -270,10 +276,9 @@ namespace EasyBuilder
 
             var actions = PostBuildActions.Load();
 
-            // Before the snapshot, so the version stays in Player Settings when the snapshot is restored.
+            // Stays in Player Settings after the batch: it is the version that was built.
             request.Version?.Apply();
 
-            var batchSnapshot = BuildSettingsSnapshot.Capture(ActiveNamedTarget);
             var holder = BatchAssetHolder.Create(profiles.Cast<UnityEngine.Object>().Append(request.Keystore));
 
 #if EASYBUILDER_ADDRESSABLES
@@ -291,9 +296,6 @@ namespace EasyBuilder
 
             try
             {
-                if (target == BuildTarget.Android && request.Keystore != null)
-                    request.Keystore.Apply();
-
                 // Unsaved edits and the batch's own changes go to disk first: after each build, the files a profile
                 // changed are put back as they are now.
                 AssetDatabase.SaveAssets();
@@ -319,7 +321,6 @@ namespace EasyBuilder
                     EditorUtility.SetDirty(addressables);
                 }
 #endif
-                batchSnapshot.Restore();
                 AssetDatabase.SaveAssets();
                 UnityEngine.Object.DestroyImmediate(holder);
             }
@@ -407,22 +408,29 @@ namespace EasyBuilder
             var result = new ProfileResult { Profile = profile, ProfileName = profile.name };
             var stopwatch = Stopwatch.StartNew();
             var changes = new ProjectChangeTracker();
+            BuildSettingsSnapshot settings = null;
 
             try
             {
-                // Recorded before the profile changes anything, so PutBackChanges can undo what it doesn't revert.
+                // Recorded before the keystore and the profile change anything, and put back after the build.
+                settings = BuildSettingsSnapshot.Capture(ActiveNamedTarget);
+
                 foreach (var path in AndroidBuildFiles)
                     changes.TrackFile(path);
 
                 changes.RecordSaves();
 
                 ActiveProfile = profile;
+                ActiveChanges = changes;
                 ActiveScriptingDefines = profile.GetExtraScriptingDefines();
+
+                if (target == BuildTarget.Android && request.Keystore != null)
+                    request.Keystore.Apply();
 
                 profile.ApplyProfile();
 
                 // Before the Addressables content is built, so what the strip profiles leave out isn't in it either.
-                StripRunner.Begin(profile, target);
+                StripRunner.Begin(profile, target, changes);
 
                 if (target == BuildTarget.Android && request.ForceResolveAndroidDependencies &&
                     !AndroidDependencyResolver.ForceResolve(out var resolveError))
@@ -506,7 +514,7 @@ namespace EasyBuilder
 
                 try
                 {
-                    // Moves stripped files back and undoes the steps, before the profile's files are put back.
+                    // Moves stripped files back and undoes the steps, before the files are put back.
                     StripRunner.End();
                 }
                 catch (Exception e)
@@ -514,8 +522,9 @@ namespace EasyBuilder
                     Debug.LogException(e);
                 }
 
-                PutBackChanges(profile, changes);
+                PutBackChanges(profile, settings, changes);
                 ActiveProfile = null;
+                ActiveChanges = null;
                 ActiveScriptingDefines = Array.Empty<string>();
                 result.Duration = stopwatch.Elapsed;
             }
@@ -524,38 +533,35 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Runs after the profile's own revert, however the build ended. Puts back, byte for byte, the asset files
-        /// Unity saved while the profile was applied and built, and Unity's custom Android build files, so the next
-        /// profile and the project start from the same files as before. It catches what the profile changed but
-        /// didn't revert, such as a settings asset or a Gradle template.
+        /// Runs after the profile's own revert and the strip steps', however the build ended, so the next profile and the
+        /// project start from the same state as before. Puts back the Player Settings the keystore and the profile
+        /// changed, then, byte for byte, the files the profile and its strip steps tracked, every asset file Unity saved
+        /// while the profile was applied and built, and Unity's custom Android build files.
         /// </summary>
-        private static void PutBackChanges(BaseBuildProfileSO profile, ProjectChangeTracker changes)
+        private static void PutBackChanges(BaseBuildProfileSO profile, BuildSettingsSnapshot settings, ProjectChangeTracker changes)
         {
             try
             {
-                // Changes still only in memory are saved too, and their files recorded just before.
-                AssetDatabase.SaveAssets();
+                settings?.Restore();
             }
             catch (Exception e)
             {
                 Debug.LogException(e);
-            }
-            finally
-            {
-                changes.StopRecordingSaves();
             }
 
             try
             {
-                var restored = changes.RestoreFiles();
+                var restored = changes.Restore();
 
                 if (restored.Count > 0)
-                    Debug.Log($"[EasyBuilder] Put back {restored.Count} file(s) that '{profile.name}' left changed: {string.Join(", ", restored)}");
+                    Debug.Log($"[EasyBuilder] Put back {restored.Count} file(s) that '{profile.name}' changed: {string.Join(", ", restored)}");
             }
             catch (Exception e)
             {
                 Debug.LogException(e);
             }
+
+            Debug.Log($"[EasyBuilder] Reverted profile '{profile.name}'.");
         }
 
         private static BuildPlayerOptions CreateBuildOptions(BuildTarget target, BaseBuildProfileSO profile, string outputFolder)

@@ -14,18 +14,18 @@ namespace EasyBuilder
     /// <summary>
     /// Applies the strip profiles of the build profile being built, and undoes them afterwards. Driven by
     /// <see cref="BuildRunner"/>: <see cref="Begin"/> after the profile is applied, <see cref="End"/> after it is reverted.
+    /// What the steps track is put back with the rest of the profile's changes, by <see cref="BuildRunner"/>.
     /// </summary>
     internal static class StripRunner
     {
         private static readonly HashSet<string> ExcludedPlugins = new(StringComparer.OrdinalIgnoreCase);
         private static readonly List<StripStep> Steps = new();
         private static StripBuildContext _context;
-        private static ProjectChangeTracker _tracker;
 
         /// <summary>Whether the build being made leaves this plugin out.</summary>
         public static bool IsPluginExcluded(string assetPath) => ExcludedPlugins.Contains(assetPath);
 
-        public static void Begin(BaseBuildProfileSO profile, BuildTarget target)
+        public static void Begin(BaseBuildProfileSO profile, BuildTarget target, ProjectChangeTracker changes)
         {
             End(); // Something an earlier build left applied.
 
@@ -34,8 +34,7 @@ namespace EasyBuilder
             if (stripProfiles.Count == 0)
                 return;
 
-            _tracker = new ProjectChangeTracker();
-            _context = new StripBuildContext(profile, target, _tracker, ExcludedPlugins);
+            _context = new StripBuildContext(profile, target, changes, ExcludedPlugins);
             Steps.AddRange(stripProfiles.SelectMany(strip => strip.EnabledSteps));
 
             Debug.Log($"[EasyBuilder] Applying strip profile(s) {string.Join(", ", stripProfiles.Select(strip => strip.name))} to '{profile.name}'...");
@@ -79,13 +78,9 @@ namespace EasyBuilder
                 }
             }
 
-            if (_tracker is { IsEmpty: false })
-                _tracker.Restore();
-
             Steps.Clear();
             ExcludedPlugins.Clear();
             _context = null;
-            _tracker = null;
         }
 
         /// <summary>

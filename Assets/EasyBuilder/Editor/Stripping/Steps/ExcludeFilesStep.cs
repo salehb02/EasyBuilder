@@ -188,7 +188,7 @@ namespace EasyBuilder
             var moved = items.Where(item => item.kind == Kind.Moved).Select(item => item.path).ToList();
 
 #if EASYBUILDER_ADDRESSABLES
-            RemoveAddressableEntries(moved, context);
+            RemoveAddressableEntries(moved);
 #endif
 
             foreach (var path in moved)
@@ -232,8 +232,9 @@ namespace EasyBuilder
         }
 
 #if EASYBUILDER_ADDRESSABLES
-        // A moved-out asset would be a missing entry in the Addressables content build.
-        private void RemoveAddressableEntries(IEnumerable<string> paths, StripBuildContext context)
+        // A moved-out asset would be a missing entry in the Addressables content build. The group's file is put back after
+        // the build with every saved asset; adding the entries back through Addressables keeps its own data in step.
+        private void RemoveAddressableEntries(IEnumerable<string> paths)
         {
             _removedEntries = new List<(string, AddressableAssetGroup, string, List<string>)>();
             var settings = AddressableAssetSettingsDefaultObject.Settings;
@@ -249,7 +250,6 @@ namespace EasyBuilder
                 if (entry == null)
                     continue;
 
-                context.TrackAsset(entry.parentGroup);
                 _removedEntries.Add((guid, entry.parentGroup, entry.address, entry.labels.ToList()));
                 settings.RemoveAssetEntry(guid, false);
             }
