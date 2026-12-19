@@ -67,6 +67,7 @@ Files installed through the Package Manager are read-only, including the sample 
 - A results window at the end with each build's size and build time, and buttons to show the builds and open the changelog; or open the folder automatically
 - Changelog grouped by feat / fix / …, with detail levels, generation from git commits with an AI of your choice (Unity AI Assistant, Claude Code, Codex, Gemini), and an optional running `CHANGELOG.md`
 - **Post-build actions:** your own code after each build or after the whole batch, such as uploading the builds or messaging your team
+- **Strip profiles:** leave scripting defines, files, Android Gradle dependencies and manifest entries out of a profile's builds, and check each finished build for them
 - Command-line entry point for CI
 
 ---
@@ -81,6 +82,7 @@ Profiles are `ScriptableObject` assets. Create one with **Create → Easy Builde
 - **Override Icon** (Android): adaptive, round and legacy icons. Every density is replaced; a texture left empty keeps the project's icon of that kind
 - **Scenes**: scenes for this profile (leave empty to use the scenes enabled in Build Settings)
 - **Extra Scripting Defines**: define symbols added for this profile's build only
+- **Strip Profiles**: what to leave out of this profile's builds, see [Strip profiles](#strip-profiles)
 
 ### **Custom profiles**
 Inherit from `BaseBuildProfileSO` (namespace `EasyBuilder`) to add your own settings:
@@ -193,6 +195,95 @@ public class GooglePlayGradleCleanup : IPostGenerateGradleAndroidProject
     }
 }
 ```
+
+For the usual cases (an SDK's Gradle dependencies, manifest entries, plugins or files), a [strip profile](#strip-profiles)
+does this without code, and checks the build afterwards.
+
+---
+
+## **Strip profiles**
+A strip profile leaves things out of a build: an SDK a store doesn't allow, a test file, a debug tool. Create one with
+**Create → Easy Builder → New Strip Profile**, add its steps, and assign it to build profiles (**Strip Profiles**, in
+their **Build** section). A build profile can have several, e.g. "No Iranian SDKs" and "No ads". Everything a strip
+profile changes is put back after the build, also when the build fails.
+
+| Step | What it leaves out |
+|---|---|
+| **Scripting Defines** | Code behind `#if`, assembly definitions and plugins whose **Define Constraints** exclude the defines (e.g. `!GOOGLE_PLAY`). The preview lists the assemblies and plugins that drop out. |
+| **Exclude Files** | Any files or folders. Plugins (`.aar`, `.jar`, `.so`, `.dll`, `.framework`, `.androidlib`…) are left out through their import settings and stay in place. Any other asset is moved out of the project for the build and moved back afterwards. |
+| **Android Gradle Dependencies** | Dependency lines containing the given texts (e.g. `ir.metrix`), in the Gradle project Unity generates, so also the ones EDM4U writes into `mainTemplate.gradle` on every build. **Exclude Modules** keeps `group` or `group:module` out even when another library brings it in. |
+| **Android Manifest Entries** | Permissions, activities, services, receivers, providers, meta-data and features, from any manifest: they are removed with `tools:node="remove"` when Gradle merges the manifests. |
+| **Build Must Not Contain** | Nothing: it only lists what the finished build must not contain (Java packages, files, manifest texts, assemblies), for what the other steps can't check on their own. |
+
+**Exclude Files in detail.** An asset is in a build when it is in `StreamingAssets` or a `Resources` folder, when a
+build scene uses it, or when it is an Addressable. Moved out, it is in none of them; things that use it see a missing
+reference in that build. An Addressable is taken out of its group for the content build too. The files wait in
+`Library/EasyBuilder/StrippedFiles` with their `.meta` files and come back with the same GUID; if the editor stops
+during a build, the next start moves them back. Scripts can't be left out file by file (moving one would recompile the
+editor in the middle of the build): put them behind a define or in an assembly definition with a Define Constraint.
+
+**The Gradle project.** Unity can reuse the Gradle project of the previous build, so each file a step edits keeps its
+original text in a comment at its end, and every Android build first puts back what an earlier build stripped, also a
+build made outside Easy Builder.
+
+### **Checking that it works**
+The strip profile's inspector has three checks:
+
+- **Preview**: what the steps would do if you built now, without changing anything. Gradle dependencies and manifest
+  entries are compared with the last Android build's Gradle project; files are listed with how they reach the build.
+- **Check Player Scripts**: compiles the player scripts with the strip profile's defines. The editor never compiles the
+  code behind them.
+- **Verify Build…**: checks an APK, AAB or build folder (split APKs, an exported Gradle project or an Xcode project).
+
+After each build of a profile with strip profiles, Easy Builder checks the build file the same way: no code of a left-out
+Android library (its Java packages are read from the plugin), no left-out native library, assembly or manifest entry,
+no moved-out asset in Unity's build report or in StreamingAssets. When a minified build renamed classes, the mapping file
+Unity writes next to it (`<build>_mapping.txt`) is read too. The results are in the Console and in the build summary;
+with **Fail Build When Check Fails** (on by default) a failed check fails the build and stops the batch. "Not checked"
+means the build has nothing to check against, such as Java code in an exported Gradle project.
+
+On CI, check a build file with:
+
+```
+Unity -batchmode -projectPath . -buildTarget Android ^
+      -executeMethod EasyBuilder.StripVerifier.VerifyFromCommandLine ^
+      -ebStripProfiles "Assets/Profiles/GooglePlayStrip.asset" -ebBuildFile Builds/game.aab
+```
+
+`-ebStripProfiles` also takes build profiles (their strip profiles are used). Unity exits with code 0 when no check
+failed, and 1 otherwise.
+
+### **Your own steps**
+Subclass `StripStep` in any editor assembly; it appears in the strip profile's **Add Step** menu, under Custom. Mark it
+`[Serializable]` and keep a parameterless constructor; its `[SerializeField]` fields are drawn in the inspector.
+
+```csharp
+using System;
+using EasyBuilder;
+using UnityEngine;
+
+[Serializable]
+public class RemovePermissionStep : StripStep
+{
+    [SerializeField] private string permission = "com.google.android.gms.permission.AD_ID";
+
+    public override string Help => "Removes one permission from the Android manifest.";
+
+    public override void EditAndroidProject(AndroidGradleProject project) =>
+        project.LauncherManifest.AddRemoveEntry("uses-permission", permission);
+
+    public override void AddChecks(StripCheckList checks) => checks.NoManifestText(permission);
+}
+```
+
+A step can also add defines (`GetScriptingDefines`), change the project for the build and undo it (`Apply`, `Revert`,
+with the context's `TrackAsset`, `ExcludePlugin` and `MoveOutOfProject`), and say what it would do (`Preview`).
+
+### **Limits**
+- A project scripting define can't be removed for one build: changing Player Settings defines recompiles the editor.
+- The Addressables content is built without the build's extra defines. Keep serialized fields out of `#if`.
+- Java code is checked by package name. A library that shares a package with one the app keeps can't be told apart;
+  packages many libraries bundle (`androidx`, `kotlin`, `com.google`…) aren't checked.
 
 ---
 
@@ -428,6 +519,8 @@ Unity ... -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine -ebOutput 
 ```
 
 Unity exits with code 0 when every profile built and every [post-build action](#post-build-actions) ran without an error, and 1 otherwise.
+
+To check a finished build for what its strip profiles leave out, see [Checking that it works](#checking-that-it-works).
 
 ---
 
