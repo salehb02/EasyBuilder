@@ -105,6 +105,9 @@ namespace EasyBuilder
             public TimeSpan Duration;
             public ulong TotalSize;
             public string Error;
+
+            /// <summary>The check of the build for what its strip profiles leave out; empty without strip profiles.</summary>
+            public IReadOnlyList<StripFinding> StripCheck = Array.Empty<StripFinding>();
         }
 
         public static BuildTarget ActiveTarget => EditorUserBuildSettings.activeBuildTarget;
@@ -120,7 +123,7 @@ namespace EasyBuilder
         /// <summary>
         /// The extra scripting defines of the profile being built (<see cref="ActiveProfile"/>), empty when none is.
         /// Until <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> runs, these are the profile's own Extra
-        /// Scripting Defines; from then on, the defines its build options ended up with.
+        /// Scripting Defines and its strip profiles' defines; from then on, the defines its build options ended up with.
         /// </summary>
         public static IReadOnlyList<string> ActiveScriptingDefines { get; private set; } = Array.Empty<string>();
 
@@ -398,9 +401,12 @@ namespace EasyBuilder
                 changes.RecordSaves();
 
                 ActiveProfile = profile;
-                ActiveScriptingDefines = profile.GetExtraScriptingDefines();
+                ActiveScriptingDefines = profile.GetBuildScriptingDefines();
 
                 profile.ApplyProfile();
+
+                // Before the Addressables content is built, so what the strip profiles leave out isn't in it either.
+                StripRunner.Begin(profile, target);
 
                 if (target == BuildTarget.Android && request.ForceResolveAndroidDependencies &&
                     !AndroidDependencyResolver.ForceResolve(out var resolveError))
@@ -439,6 +445,20 @@ namespace EasyBuilder
                     result.Error = "Canceled.";
                 else if (result.Result != BuildResult.Succeeded)
                     result.Error = GetFirstErrors(report);
+
+                if (result.Result == BuildResult.Succeeded)
+                {
+                    // While the strip profiles are still applied, so the steps see what they left out.
+                    var stripFailures = new List<string>();
+                    result.StripCheck = StripRunner.CheckBuild(profile, target, result.OutputPath, report, stripFailures);
+
+                    if (stripFailures.Count > 0)
+                    {
+                        result.Result = BuildResult.Failed;
+                        result.Error = "Strip check failed: " + string.Join(" | ", stripFailures.Take(3)) +
+                                       (stripFailures.Count > 3 ? $" (and {stripFailures.Count - 3} more, see the Console)" : string.Empty);
+                    }
+                }
             }
             catch (Exception e)
             {
@@ -451,6 +471,16 @@ namespace EasyBuilder
                 try
                 {
                     profile.RevertProfile();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
+
+                try
+                {
+                    // Moves stripped files back and undoes the steps, before the profile's files are put back.
+                    StripRunner.End();
                 }
                 catch (Exception e)
                 {
@@ -618,7 +648,8 @@ namespace EasyBuilder
                 var name = result.ProfileName;
 
                 if (result.Result == BuildResult.Succeeded)
-                    text.AppendLine($"  ✓ {name} ({FormatDuration(result.Duration)}, {FormatSize(result.TotalSize)}): {result.OutputPath}");
+                    text.AppendLine($"  ✓ {name} ({FormatDuration(result.Duration)}, {FormatSize(result.TotalSize)}): {result.OutputPath}" +
+                                    (result.StripCheck.Count > 0 ? $" (strip check: {StripVerifier.Summarize(result.StripCheck.ToList())})" : string.Empty));
                 else
                     text.AppendLine($"  ✗ {name}: {result.Result}{(string.IsNullOrEmpty(result.Error) ? "" : ". " + result.Error)}");
             }

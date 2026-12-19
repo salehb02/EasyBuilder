@@ -29,8 +29,18 @@ namespace EasyBuilder
             // The same defines the build gets, including any a custom profile adds in ConfigureBuildOptions.
             var options = new BuildPlayerOptions { target = target, targetGroup = BuildPipeline.GetBuildTargetGroup(target) };
             profile.ConfigureBuildOptions(ref options);
-            var defines = options.extraScriptingDefines ?? Array.Empty<string>();
+            return Check($"'{profile.name}'", options.extraScriptingDefines ?? Array.Empty<string>(), target, errors);
+        }
 
+        /// <summary>
+        /// Compiles the player scripts for <paramref name="target"/> with a strip profile's defines alone, as a build
+        /// profile that only adds this strip profile would.
+        /// </summary>
+        public static bool Check(StripProfileSO strip, BuildTarget target, List<string> errors) =>
+            Check($"strip profile '{strip.name}'", strip.GetScriptingDefines(), target, errors);
+
+        private static bool Check(string name, string[] defines, BuildTarget target, List<string> errors)
+        {
             var settings = new ScriptCompilationSettings
             {
                 target = target,
@@ -62,7 +72,7 @@ namespace EasyBuilder
                 Application.logMessageReceived -= Collect;
             }
 
-            var label = $"'{profile.name}' ({target}, defines: {(defines.Length == 0 ? "none" : string.Join(", ", defines))})";
+            var label = $"{name} ({target}, defines: {(defines.Length == 0 ? "none" : string.Join(", ", defines))})";
             var compiled = result.assemblies?.Count ?? 0;
             var success = compiled > 0 && compileErrors.Count == 0;
 

@@ -18,6 +18,9 @@ namespace EasyBuilder
         private readonly List<(Object asset, string json)> _assets = new();
         private readonly List<(string path, byte[] bytes)> _files = new();
 
+        /// <summary>Whether anything was tracked, so there is something to put back.</summary>
+        public bool IsEmpty => _assets.Count == 0 && _files.Count == 0;
+
         public void TrackAsset(Object asset)
         {
             if (asset == null)

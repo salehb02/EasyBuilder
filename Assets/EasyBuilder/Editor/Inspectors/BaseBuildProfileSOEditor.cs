@@ -19,7 +19,7 @@ namespace EasyBuilder
         private static readonly HashSet<string> BaseFields = new()
         {
             "m_Script", "packageName", "aabBuild", "splitArchitectures", "overrideTitle", "appTitle", "overrideIcon",
-            "adaptiveBackground", "adaptiveForeground", "roundedIcon", "legacyIcon", "scenes", "extraScriptingDefines",
+            "adaptiveBackground", "adaptiveForeground", "roundedIcon", "legacyIcon", "scenes", "extraScriptingDefines", "stripProfiles",
         };
 
         private static readonly string[] OutputChoices =
@@ -247,8 +247,14 @@ namespace EasyBuilder
             section.Add(defines);
             section.Add(CreateHint("Added to the project's define symbols for this profile's build only, e.g. STORE_GOOGLE."));
             section.Add(CreateButtonRow(("Check Player Scripts",
-                "Compile the player scripts with this profile's defines, without building, to find errors in code behind them.",
+                "Compile the player scripts with this profile's defines (its strip profiles' included), without building, to find errors in code behind them.",
                 () => PlayerScriptsCheck.Check(targets.OfType<BaseBuildProfileSO>()))));
+
+            var strip = new PropertyField(serializedObject.FindProperty("stripProfiles"), "Strip Profiles");
+            strip.style.marginTop = 6;
+            section.Add(strip);
+            section.Add(CreateHint("What to leave out of this profile's build: defines, files, Android Gradle dependencies and manifest " +
+                                   "entries. After the build, the build file is checked for them. Create one with Assets > Create > Easy Builder > New Strip Profile."));
 
             return section;
         }

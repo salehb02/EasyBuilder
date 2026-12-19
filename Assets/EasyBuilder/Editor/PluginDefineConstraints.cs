@@ -16,26 +16,35 @@ namespace EasyBuilder
     /// against the project's defines plus the profile's (<see cref="BuildRunner.ActiveScriptingDefines"/>). Outside an
     /// Easy Builder build it doesn't change anything. It can only leave a plugin out: Unity still checks the
     /// constraints against the project's defines itself, so a plugin that needs a define only a profile adds stays out.
+    ///
+    /// The same check leaves out the plugins the profile's strip profiles list (Exclude Files).
     /// </summary>
     internal static class PluginDefineConstraints
     {
-        /// <summary>Adds the include check to every plugin that has Define Constraints.</summary>
+        /// <summary>Adds the include check to every plugin that has Define Constraints or that a strip profile leaves out.</summary>
         internal static void Register()
         {
             foreach (var plugin in PluginImporter.GetAllImporters())
             {
                 var constraints = plugin.DefineConstraints;
+                var path = plugin.assetPath;
 
-                if (constraints == null || constraints.Length == 0)
+                if ((constraints == null || constraints.Length == 0) && !StripRunner.IsPluginExcluded(path))
                     continue;
 
-                plugin.SetIncludeInBuildDelegate(_ => IsIncluded(constraints));
+                plugin.SetIncludeInBuildDelegate(_ => IsIncluded(path, constraints));
             }
         }
 
-        private static bool IsIncluded(string[] constraints)
+        private static bool IsIncluded(string path, string[] constraints)
         {
             if (BuildRunner.ActiveProfile == null)
+                return true;
+
+            if (StripRunner.IsPluginExcluded(path))
+                return false;
+
+            if (constraints == null || constraints.Length == 0)
                 return true;
 
             var defines = new HashSet<string>(BuildRunner.ActiveScriptingDefines);

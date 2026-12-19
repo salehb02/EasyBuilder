@@ -48,6 +48,9 @@ namespace EasyBuilder
         [SerializeField] private SceneAsset[] scenes = Array.Empty<SceneAsset>();
         [Tooltip("Scripting define symbols added for this profile's build only.")]
         [SerializeField] private string[] extraScriptingDefines = Array.Empty<string>();
+        [Tooltip("What to leave out of this profile's build: defines, files, Android Gradle dependencies and manifest entries. " +
+                 "The build is checked for them afterwards.")]
+        [SerializeField] private StripProfileSO[] stripProfiles = Array.Empty<StripProfileSO>();
 
         [NonSerialized] private BuildSettingsSnapshot _snapshot;
         [NonSerialized] private ProjectChangeTracker _tracker;
@@ -127,7 +130,7 @@ namespace EasyBuilder
 
         /// <summary>
         /// Adjusts the options this profile is built with. Called after <see cref="ApplyProfile"/>.
-        /// The base version applies the profile's scene list and extra scripting defines.
+        /// The base version applies the profile's scene list, and its extra scripting defines and its strip profiles' defines.
         /// </summary>
         public virtual void ConfigureBuildOptions(ref BuildPlayerOptions options)
         {
@@ -136,7 +139,7 @@ namespace EasyBuilder
             if (sceneOverride != null)
                 options.scenes = sceneOverride;
 
-            var defines = GetExtraScriptingDefines();
+            var defines = GetBuildScriptingDefines();
 
             if (defines.Length > 0)
                 options.extraScriptingDefines = (options.extraScriptingDefines ?? Array.Empty<string>()).Concat(defines).Distinct().ToArray();
@@ -174,6 +177,16 @@ namespace EasyBuilder
             foreach (var define in GetExtraScriptingDefines())
                 if (!DefineSymbolPattern.IsMatch(define))
                     errors.Add($"'{define}' is not a valid scripting define symbol.");
+
+            if (stripProfiles != null && stripProfiles.Any(strip => strip == null))
+                errors.Add("The strip profile list has an empty entry.");
+
+            foreach (var strip in StripProfiles)
+            {
+                var stripErrors = new List<string>();
+                strip.Validate(target, stripErrors);
+                errors.AddRange(stripErrors.Select(error => $"Strip profile '{strip.name}': {error}"));
+            }
         }
 
         /// <summary>A one-line description of what this profile changes, shown in the Easy Builder window.</summary>
@@ -193,10 +206,13 @@ namespace EasyBuilder
             var sceneOverride = GetSceneOverride();
             parts.Add(sceneOverride == null ? "Build Settings scenes" : $"{sceneOverride.Length} scene{(sceneOverride.Length == 1 ? "" : "s")}");
 
-            var defines = GetExtraScriptingDefines();
+            var defines = GetBuildScriptingDefines();
 
             if (defines.Length > 0)
                 parts.Add("Defines: " + string.Join(", ", defines));
+
+            if (StripProfiles.Count > 0)
+                parts.Add("Strip: " + string.Join(", ", StripProfiles.Select(strip => strip.name)));
 
             return string.Join("  ·  ", parts);
         }
@@ -210,12 +226,23 @@ namespace EasyBuilder
             return scenes.Where(scene => scene != null).Select(AssetDatabase.GetAssetPath).ToArray();
         }
 
-        /// <summary>The scripting defines this profile adds to its build (its Extra Scripting Defines).</summary>
+        /// <summary>The profile's own Extra Scripting Defines.</summary>
         public string[] GetExtraScriptingDefines() =>
             (extraScriptingDefines ?? Array.Empty<string>())
             .Select(define => define?.Trim())
             .Where(define => !string.IsNullOrEmpty(define))
             .ToArray();
+
+        /// <summary>The scripting defines this profile adds to its build: its Extra Scripting Defines and its strip profiles' defines.</summary>
+        public string[] GetBuildScriptingDefines() =>
+            GetExtraScriptingDefines()
+            .Concat(StripProfiles.SelectMany(strip => strip.GetScriptingDefines()))
+            .Distinct()
+            .ToArray();
+
+        /// <summary>The strip profiles applied to this profile's build, without empty entries.</summary>
+        public IReadOnlyList<StripProfileSO> StripProfiles =>
+            (stripProfiles ?? Array.Empty<StripProfileSO>()).Where(strip => strip != null).Distinct().ToList();
 
         private void ApplyIcons()
         {
