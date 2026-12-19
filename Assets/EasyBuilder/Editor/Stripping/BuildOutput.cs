@@ -46,21 +46,61 @@ namespace EasyBuilder
         public bool Exists => _archives.Count > 0 || _folder != null;
 
         /// <summary>
-        /// The R8/ProGuard mapping file Unity writes next to a minified build (&lt;build&gt;_mapping.txt), or null. It lists
-        /// every class that is in the build by its original name, also the ones minification renamed.
+        /// The R8/ProGuard mapping file Unity wrote for this minified build, or null: mapping.txt in a split APK folder,
+        /// or &lt;build&gt;_mapping.txt next to an APK or AAB. It lists every class that is in the build by its original
+        /// name, also the ones minification renamed. A mapping file written at another time than the build belongs to
+        /// another build (an AAB and a split APK folder of the same version share a name) and is ignored.
         /// </summary>
         public string MappingFile
         {
             get
             {
-                var trimmed = Path.TrimEnd('/', '\\');
-                var candidates = new[]
-                {
-                    System.IO.Path.Combine(System.IO.Path.GetDirectoryName(trimmed) ?? string.Empty, System.IO.Path.GetFileNameWithoutExtension(trimmed) + "_mapping.txt"),
-                    trimmed + "_mapping.txt",
-                };
+                var buildTime = BuildTimeUtc;
 
-                return candidates.FirstOrDefault(File.Exists);
+                if (buildTime == null)
+                    return null;
+
+                var trimmed = Path.TrimEnd('/', '\\');
+                var candidates = new List<string>();
+
+                if (Directory.Exists(trimmed))
+                {
+                    candidates.Add(System.IO.Path.Combine(trimmed, "mapping.txt"));
+                    candidates.Add(trimmed + "_mapping.txt");
+                }
+                else
+                {
+                    // Not GetFileNameWithoutExtension on a folder: "game_v1.3.0" has no extension to drop.
+                    candidates.Add(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(trimmed) ?? string.Empty,
+                        System.IO.Path.GetFileNameWithoutExtension(trimmed) + "_mapping.txt"));
+                }
+
+                return candidates.FirstOrDefault(candidate =>
+                    File.Exists(candidate) &&
+                    Math.Abs((File.GetLastWriteTimeUtc(candidate) - buildTime.Value).TotalMinutes) <= MappingFromSameBuildMinutes);
+            }
+        }
+
+        // R8 writes the mapping while Gradle builds, minutes at most before the APK or AAB is done.
+        private const double MappingFromSameBuildMinutes = 15;
+
+        /// <summary>When the build was written: the build file's time, or its newest APK or file for a folder.</summary>
+        private DateTime? BuildTimeUtc
+        {
+            get
+            {
+                if (File.Exists(Path))
+                    return File.GetLastWriteTimeUtc(Path);
+
+                if (!Directory.Exists(Path))
+                    return null;
+
+                var files = Directory.GetFiles(Path, "*.apk");
+
+                if (files.Length == 0)
+                    files = Directory.GetFiles(Path, "*", SearchOption.AllDirectories);
+
+                return files.Length == 0 ? (DateTime?)null : files.Max(File.GetLastWriteTimeUtc);
             }
         }
 
