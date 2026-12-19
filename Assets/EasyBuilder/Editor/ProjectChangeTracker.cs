@@ -39,7 +39,7 @@ namespace EasyBuilder
             if (string.IsNullOrEmpty(path))
                 return;
 
-            path = Normalize(path);
+            path = ProjectPaths.ToRelative(path);
 
             if (_files.Any(entry => entry.path == path))
                 return;
@@ -94,8 +94,19 @@ namespace EasyBuilder
             return file.CreationTimeUtc >= _recordingSinceUtc || file.LastWriteTimeUtc >= _recordingSinceUtc;
         }
 
+        /// <summary>
+        /// Puts everything tracked back: the assets in memory, then saves, then the files' original bytes (saving can write
+        /// a tracked file that differs from the original in bytes, so the files come last).
+        /// </summary>
+        public void Restore()
+        {
+            RestoreInMemory();
+            AssetDatabase.SaveAssets();
+            RestoreFiles();
+        }
+
         /// <summary>Puts the tracked assets' in-memory state back, so the open editor sees the original values.</summary>
-        public void RestoreInMemory()
+        private void RestoreInMemory()
         {
             foreach (var (asset, json) in _assets)
             {
@@ -172,16 +183,6 @@ namespace EasyBuilder
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
 
             return true;
-        }
-
-        private static string Normalize(string path)
-        {
-            var projectRoot = ToForwardSlashes(Directory.GetCurrentDirectory()) + "/";
-            path = ToForwardSlashes(path);
-
-            return path.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase) ? path.Substring(projectRoot.Length) : path;
-
-            static string ToForwardSlashes(string value) => value.Replace('\\', '/');
         }
 
         private static bool IsAssetPath(string path) => path.StartsWith("Assets/") || path.StartsWith("Packages/");

@@ -42,12 +42,12 @@ Or add it to `Packages/manifest.json` yourself:
 
 To pin a specific version, add a release tag to the end of the URL, for example `…?path=/Assets/EasyBuilder#v2.5`. Without a tag you get the latest commit on the default branch; to update, click **Update** in the Package Manager, or remove and re-add the package.
 
-Files installed through the Package Manager are read-only, including the sample profiles. Create your own profiles with **Create → Easy Builder → New Base Profile** and keystores with **Create → Easy Builder → New Keystore Profile**, or use **Add Profile ▾ → New Profile…**, **New…** next to the keystore field and **New Version** in the window. New versions are saved in `Assets/Versions` (or next to your existing ones).
+Files installed through the Package Manager are read-only, including the sample profile. Create your own profiles with **Create → Easy Builder → New Base Profile** and keystores with **Create → Easy Builder → New Keystore Profile**, or use **Add Profile ▾ → New Profile…**, **New…** next to the keystore field and **New Version** in the window. New versions are saved in `Assets/Versions` (or next to your existing ones).
 
 ### **Optional setup**
 - **Addressables** and **External Dependency Manager (EDM4U)** are detected automatically; see [Addressables and EDM4U](#addressables-and-edm4u).
 - To generate changelogs with AI, install Unity's **AI Assistant** package or the **Claude Code**, **Codex** or **Gemini** command-line tool; see [Auto Generate](#auto-generate).
-- If your own scripts use an assembly definition and extend `BaseBuildProfileSO`, add a reference to `EasyBuilder.Editor`.
+- If your own editor scripts that use Easy Builder (custom profiles, strip steps, post-build actions, build callbacks) live in an assembly definition, add a reference to `EasyBuilder.Editor`.
 
 ---
 
@@ -59,16 +59,16 @@ Files installed through the Package Manager are read-only, including the sample 
 ## **Features**
 - One build per profile, in one click
 - Settings are checked before anything is built, so a batch doesn't fail halfway through
-- **Automatic revert:** package name, product name, icons, AAB/split settings and keystore are restored after every build, including failed and canceled ones, along with every asset the profile saved and Unity's Gradle templates and Android manifests
+- **Automatic revert:** what a profile changes is put back after every build, including failed and canceled ones; see [What gets put back after a build](#what-gets-put-back-after-a-build)
 - One **version asset per release**, holding its version, build number and changelog notes; **New Version** creates the next patch, minor or major in one click
-- Per-profile scene list and extra scripting define symbols
+- Per-profile scene list and scripting defines; plugins and assemblies the defines exclude are left out of the build, and the build is checked for them
 - Profile-based keystore selection, with passwords kept out of the asset
 - Addressables content build and EDM4U Android dependency resolution, detected automatically
 - A results window at the end with each build's size and build time, and buttons to show the builds and open the changelog; or open the folder automatically
 - Changelog grouped by feat / fix / …, with detail levels, generation from git commits with an AI of your choice (Unity AI Assistant, Claude Code, Codex, Gemini), and an optional running `CHANGELOG.md`
 - **Post-build actions:** your own code after each build or after the whole batch, such as uploading the builds or messaging your team
-- **Strip profiles:** leave scripting defines, files, Android Gradle dependencies and manifest entries out of a profile's builds, and check each finished build for them
-- Command-line entry point for CI
+- **Strip profiles:** leave files, Android Gradle dependencies and manifest entries out of a profile's builds, and check each finished build for them
+- Command-line entry points for CI
 
 ---
 
@@ -81,11 +81,84 @@ Profiles are `ScriptableObject` assets. Create one with **Create → Easy Builde
 - **Override Title**: product name for this profile
 - **Override Icon** (Android): adaptive, round and legacy icons. Every density is replaced; a texture left empty keeps the project's icon of that kind
 - **Scenes**: scenes for this profile (leave empty to use the scenes enabled in Build Settings)
-- **Extra Scripting Defines**: define symbols added for this profile's build only
-- **Strip Profiles**: what to leave out of this profile's builds, see [Strip profiles](#strip-profiles)
+- **Extra Scripting Defines**: define symbols added for this profile's build only, see [Scripting defines](#scripting-defines)
+- **Strip Profiles**: files, Android Gradle dependencies and manifest entries to leave out of this profile's builds, see [Strip profiles](#strip-profiles)
+
+### **What gets put back after a build**
+After every build, however it ended, Easy Builder puts back what the profile changed:
+- **Player settings** that the base profile changes: package name, product name, icons, AAB/split settings and keystore.
+- **Assets saved during the build.** Every asset file under `Assets/` that Unity saves while the profile is applied
+  and built is written back byte for byte and reimported, so the editor shows the original values too: your own
+  settings assets, the Addressables settings with their active profile, an SDK's settings asset (such as its game
+  keys). Changes marked dirty but not saved yet are saved first, so they are caught too. Scenes are left out, since
+  Unity would ask to reload the open one. So are files created or rewritten during the build: they belong to tools
+  that work while building (EDM4U's local Maven repo and template backups, Firebase's generated activity,
+  Addressables' `link.xml`), and putting back their in-between state would undo the tools' work.
+- **Unity's custom Android build files** in `Assets/Plugins/Android`: `mainTemplate.gradle`, `launcherTemplate.gradle`,
+  `baseProjectTemplate.gradle`, `settingsTemplate.gradle`, `gradleTemplate.properties`, `AndroidManifest.xml`,
+  `LauncherManifest.xml` and `proguard-user.txt`. One that didn't exist before the build is deleted again. This also
+  undoes what the Android dependency resolve wrote into them for the build; Easy Builder resolves again before the
+  next one.
+- **What its strip profiles changed:** files moved out of the project come back, and the steps are undone.
+
+The Console lists each file that was put back this way, so you can see what a profile left changed. For anything
+else, a custom profile tracks it itself; see [Custom profiles](#custom-profiles).
+
+### **Scripting defines**
+A profile's **Extra Scripting Defines** are added to the project's defines for its build only. They leave out:
+- **Code behind `#if`** in the player's scripts.
+- **Assemblies and native plugins** whose **Define Constraints** exclude them. Unity checks a native plugin's Define
+  Constraints (in its import settings) against the project's scripting defines, not a build's extra defines, so Easy
+  Builder checks them against the profile's defines too: an Android library constrained to `!GOOGLE_PLAY` isn't
+  packed into the builds of profiles that define `GOOGLE_PLAY`. This only leaves plugins out; one that needs a define
+  only a profile adds stays excluded, as Unity also checks the project's defines. It applies while the player is
+  built, not during the Addressables content build, which compiles the player scripts without the profile's defines.
+
+After each build, Easy Builder checks the build for the assemblies and plugins its defines left out, the same way as
+for [strip profiles](#checking-that-it-works). A failed check fails the build, except when the profile has strip
+profiles and all of them have **Fail Build When Check Fails** off.
+
+A project scripting define can't be removed for one build: changing Player Settings defines recompiles the editor.
+
+#### **Check Player Scripts**
+The editor never compiles code behind a define only a profile adds (`#if STORE_GOOGLE`), so a mistake there shows up
+only when that profile is built. **Check Player Scripts**, in the profile's **Build** section or its context menu,
+compiles the player scripts for the active build target with the profile's defines, without building, and lists any
+errors in the Console. It takes seconds. On CI, run it before building; see [Command Line / CI](#command-line--ci).
+
+#### **Defines in build callbacks**
+Defines reach the player's scripts only: editor code, including Unity's build callbacks, is compiled without them, so
+`#if` can't tell which profile is building. For the usual cases (an SDK's Gradle dependencies, manifest entries,
+plugins or files), use a [strip profile](#strip-profiles), which also checks the build afterwards. For anything else,
+ask `BuildRunner` while Easy Builder builds a profile:
+
+- `BuildRunner.ActiveProfile`: the profile being built, from just before it is applied until after it is reverted;
+  `null` at any other time.
+- `BuildRunner.IsDefineActive("GOOGLE_PLAY")`: whether that profile adds the define.
+- `BuildRunner.ActiveScriptingDefines`: all of its extra defines.
+
+```csharp
+using EasyBuilder;
+using UnityEditor.Android;
+
+// Edits the Gradle project of the profiles that define GOOGLE_PLAY.
+public class GooglePlayGradleCleanup : IPostGenerateGradleAndroidProject
+{
+    public int callbackOrder => 100;
+
+    public void OnPostGenerateGradleAndroidProject(string unityLibraryPath)
+    {
+        if (!BuildRunner.IsDefineActive("GOOGLE_PLAY"))
+            return;
+
+        // edit unityLibraryPath/build.gradle, the manifest...
+    }
+}
+```
 
 ### **Custom profiles**
-Inherit from `BaseBuildProfileSO` (namespace `EasyBuilder`) to add your own settings:
+Inherit from `BaseBuildProfileSO` (namespace `EasyBuilder`) to change your own settings for a profile's builds. To
+leave something out of a build and check the build for it, write a [strip step](#your-own-steps) instead.
 
 ```csharp
 using EasyBuilder;
@@ -121,23 +194,7 @@ public class MyProfileSO : BaseBuildProfileSO
 }
 ```
 
-After every build, however it ended, Easy Builder puts back what the profile changed:
-- **Player settings** that the base profile changes: package name, product name, icons, AAB/split settings and keystore.
-- **Assets saved during the build.** Every asset file under `Assets/` that Unity saves while the profile is applied
-  and built is written back byte for byte and reimported, so the editor shows the original values too: your own
-  settings assets, the Addressables settings with their active profile, an SDK's settings asset (such as its game
-  keys). Changes marked dirty but not saved yet are saved first, so they are caught too. Scenes are left out, since
-  Unity would ask to reload the open one. So are files created or rewritten during the build: they belong to tools
-  that work while building (EDM4U's local Maven repo and template backups, Firebase's generated activity,
-  Addressables' `link.xml`), and putting back their in-between state would undo the tools' work.
-- **Unity's custom Android build files** in `Assets/Plugins/Android`: `mainTemplate.gradle`, `launcherTemplate.gradle`,
-  `baseProjectTemplate.gradle`, `settingsTemplate.gradle`, `gradleTemplate.properties`, `AndroidManifest.xml`,
-  `LauncherManifest.xml` and `proguard-user.txt`. One that didn't exist before the build is deleted again. This also
-  undoes what the Android dependency resolve wrote into them for the build; Easy Builder resolves again before the
-  next one.
-
-The Console lists each file that was put back this way, so you can see what a profile left changed.
-
+Most changes are put back on their own (see [What gets put back after a build](#what-gets-put-back-after-a-build)).
 For anything else, call `TrackAsset` or `TrackFile` in `ApplyProfile` before making the change. `TrackAsset` records
 an asset's in-memory state and its file, for a change you don't mark dirty; `TrackFile` records any file by path (files
 you write yourself, files in an `.androidlib` folder, files outside `Assets`). `RevertProfile` restores the assets,
@@ -145,62 +202,7 @@ saves, and then writes the original bytes back, so the tracked files end up exac
 exist is deleted again). An asset the profile creates is kept unless you track its path first; anything else you
 undo yourself in `RevertProfile`.
 
-### **Check Player Scripts**
-The editor never compiles code behind a define only a profile adds (`#if STORE_GOOGLE`), so a mistake there shows up
-only when that profile is built. **Check Player Scripts**, in the profile's **Build** section or its context menu,
-compiles the player scripts for the active build target with the profile's defines, without building, and lists any
-errors in the Console. It takes seconds. On CI, run it before building:
-
-```
-Unity -batchmode -projectPath . -buildTarget Android ^
-      -executeMethod EasyBuilder.PlayerScriptsCheck.CheckFromCommandLine ^
-      -ebProfiles "Assets/Profiles/Store.asset;Assets/Profiles/Demo.asset"
-```
-
-Unity exits with code 0 when every profile's scripts compiled, and 1 otherwise.
-
-You can also override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
-If your profile scripts live in their own assembly definition, add a reference to `EasyBuilder.Editor`.
-
-### **Profile defines and native plugins**
-Unity checks a native plugin's **Define Constraints** (in its import settings) against the project's scripting
-defines, not a build's extra defines. Easy Builder checks them against the profile's defines too, so a profile can
-leave a plugin out: an Android library constrained to `!GOOGLE_PLAY` isn't packed into the builds of profiles that
-define `GOOGLE_PLAY`. This only leaves plugins out; one that needs a define only a profile adds stays excluded, as
-Unity also checks the project's defines. It applies while the player is built, not during the Addressables content
-build, which compiles the player scripts without the profile's defines.
-
-### **Profile defines in build callbacks**
-A profile's **Extra Scripting Defines** reach the player's scripts only: editor code, including Unity's build
-callbacks, is compiled without them, so `#if` can't tell which profile is building. While Easy Builder builds a
-profile, ask `BuildRunner` instead:
-
-- `BuildRunner.ActiveProfile`: the profile being built, from just before it is applied until after it is reverted;
-  `null` at any other time.
-- `BuildRunner.IsDefineActive("GOOGLE_PLAY")`: whether that profile adds the define.
-- `BuildRunner.ActiveScriptingDefines`: all of its extra defines.
-
-```csharp
-using EasyBuilder;
-using UnityEditor.Android;
-
-// Leaves an SDK's entries out of the Gradle project of the profiles that define GOOGLE_PLAY.
-public class GooglePlayGradleCleanup : IPostGenerateGradleAndroidProject
-{
-    public int callbackOrder => 100;
-
-    public void OnPostGenerateGradleAndroidProject(string unityLibraryPath)
-    {
-        if (!BuildRunner.IsDefineActive("GOOGLE_PLAY"))
-            return;
-
-        // edit unityLibraryPath/build.gradle, the manifest...
-    }
-}
-```
-
-For the usual cases (an SDK's Gradle dependencies, manifest entries, plugins or files), a [strip profile](#strip-profiles)
-does this without code, and checks the build afterwards.
+Override `Validate(BuildTarget, List<string>)` to report problems before the batch starts.
 
 ---
 
@@ -208,11 +210,11 @@ does this without code, and checks the build afterwards.
 A strip profile leaves things out of a build: an SDK a store doesn't allow, a test file, a debug tool. Create one with
 **Create → Easy Builder → New Strip Profile**, add its steps, and assign it to build profiles (**Strip Profiles**, in
 their **Build** section). A build profile can have several, e.g. "No Iranian SDKs" and "No ads". Everything a strip
-profile changes is put back after the build, also when the build fails.
+profile changes is put back after the build, also when the build fails. To leave code out, use the build profile's
+[Extra Scripting Defines](#scripting-defines).
 
 | Step | What it leaves out |
 |---|---|
-| **Scripting Defines** | Code behind `#if`, assembly definitions and plugins whose **Define Constraints** exclude the defines (e.g. `!GOOGLE_PLAY`). The preview lists the assemblies and plugins that drop out. |
 | **Exclude Files** | Any files or folders. Plugins (`.aar`, `.jar`, `.so`, `.dll`, `.framework`, `.androidlib`…) are left out through their import settings and stay in place. Any other asset is moved out of the project for the build and moved back afterwards. |
 | **Android Gradle Dependencies** | Dependency lines containing the given texts (e.g. `ir.metrix`), in the Gradle project Unity generates, so also the ones EDM4U writes into `mainTemplate.gradle` on every build. **Exclude Modules** keeps `group` or `group:module` out even when another library brings it in. |
 | **Android Manifest Entries** | Permissions, activities, services, receivers, providers, meta-data and features, from any manifest: they are removed with `tools:node="remove"` when Gradle merges the manifests. |
@@ -230,35 +232,25 @@ original text in a comment at its end, and every Android build first puts back w
 build made outside Easy Builder.
 
 ### **Checking that it works**
-The strip profile's inspector has three checks:
+The strip profile's inspector has two checks:
 
 - **Preview**: what the steps would do if you built now, without changing anything. Gradle dependencies and manifest
   entries are compared with the last Android build's Gradle project; files are listed with how they reach the build.
-- **Check Player Scripts**: compiles the player scripts with the strip profile's defines. The editor never compiles the
-  code behind them.
 - **Verify Build…**: checks an APK, AAB or build folder (split APKs, an exported Gradle project or an Xcode project).
 
-After each build of a profile with strip profiles, Easy Builder checks the build file the same way: no code of a left-out
-Android library (its Java packages are read from the plugin), no left-out native library, assembly or manifest entry,
-no moved-out asset in Unity's build report or in StreamingAssets. When a minified build renamed classes, the mapping file
-Unity writes next to it (`<build>_mapping.txt`) is read too. The results are in the Console and in the build summary;
-with **Fail Build When Check Fails** (on by default) a failed check fails the build and stops the batch. "Not checked"
-means the build has nothing to check against, such as Java code in an exported Gradle project.
-
-On CI, check a build file with:
-
-```
-Unity -batchmode -projectPath . -buildTarget Android ^
-      -executeMethod EasyBuilder.StripVerifier.VerifyFromCommandLine ^
-      -ebStripProfiles "Assets/Profiles/GooglePlayStrip.asset" -ebBuildFile Builds/game.aab
-```
-
-`-ebStripProfiles` also takes build profiles (their strip profiles are used). Unity exits with code 0 when no check
-failed, and 1 otherwise.
+After each build, Easy Builder checks the build file the same way, for what the profile's strip profiles and
+[scripting defines](#scripting-defines) left out: no code of a left-out Android library (its Java packages are read
+from the plugin), no left-out native library, assembly or manifest entry, no moved-out asset in Unity's build report or
+in StreamingAssets. When a minified build renamed classes, the mapping file Unity writes next to it
+(`<build>_mapping.txt`) is read too. The results are in the Console and in the build summary; with **Fail Build When
+Check Fails** (on by default) a failed check fails the build and stops the batch. "Not checked" means the build has
+nothing to check against, such as Java code in an exported Gradle project. To check a build file on CI, see
+[Command Line / CI](#command-line--ci).
 
 ### **Your own steps**
 Subclass `StripStep` in any editor assembly; it appears in the strip profile's **Add Step** menu, under Custom. Mark it
-`[Serializable]` and keep a parameterless constructor; its `[SerializeField]` fields are drawn in the inspector.
+`[Serializable]` and keep a parameterless constructor; its `[SerializeField]` fields are drawn in the inspector. To
+change settings for a build without leaving anything out, write a [custom profile](#custom-profiles) instead.
 
 ```csharp
 using System;
@@ -279,11 +271,10 @@ public class RemovePermissionStep : StripStep
 }
 ```
 
-A step can also add defines (`GetScriptingDefines`), change the project for the build and undo it (`Apply`, `Revert`,
-with the context's `TrackAsset`, `ExcludePlugin` and `MoveOutOfProject`), and say what it would do (`Preview`).
+A step can also change the project for the build and undo it (`Apply`, `Revert`, with the context's `TrackAsset`,
+`ExcludePlugin` and `MoveOutOfProject`), and say what it would do (`Preview`).
 
 ### **Limits**
-- A project scripting define can't be removed for one build: changing Player Settings defines recompiles the editor.
 - The Addressables content is built without the build's extra defines. Keep serialized fields out of `#if`.
 - Java code is checked by package name. A library that shares a package with one the app keeps can't be told apart;
   packages many libraries bundle (`androidx`, `kotlin`, `com.google`…) aren't checked.
@@ -338,7 +329,6 @@ public class MyPostBuildActions : IPostProfileBuild, IPostBatchBuild
 - If an action throws after a profile's build, that profile counts as failed with the action's error, and the batch
   stops. If an action throws after the batch, the error is logged. Either way, on CI Unity exits with code 1.
 - Actions run in the editor, which waits for them to finish.
-- If the script lives in its own assembly definition, add a reference to `EasyBuilder.Editor`.
 
 ---
 
@@ -346,7 +336,7 @@ public class MyPostBuildActions : IPostProfileBuild, IPostBatchBuild
 The window builds every selected profile in order:
 1. Apply the profile
 2. Build it
-3. Revert the profile's changes, and put back the files it changed (see [Custom profiles](#custom-profiles))
+3. Revert the profile's changes, and put back the files it changed (see [What gets put back after a build](#what-gets-put-back-after-a-build))
 4. Run your [post-build actions](#post-build-actions)
 
 The batch stops at the first failed or canceled build. All builds go into the folder you pick, named
@@ -363,7 +353,7 @@ The profile selection is saved per user in `UserSettings/EasyBuilderSettings.ass
 ---
 
 ## **Versions**
-Each release is a **Version Profile** asset with three things: the **version** (e.g. `1.2.0`), the **build number**, and the **changelog notes** for that release. Keeping one asset per version means the notes of every release stay in your project and in version control.
+Each release is a **Version Profile** asset with three things: the **version** (e.g. `1.2.0`), the **build number**, and the **changelog notes** for that release. Keeping one asset per version means the notes of every release stay in your project and in version control. Every build uses one: on CI, pass it with `-ebVersionProfile`.
 
 In the **Version** section of the window:
 - **Release** picks the version to build, newest first. Its fields show right below it, so you edit the version, build number and notes in place. The asset's Inspector shows the same fields.
@@ -414,7 +404,6 @@ After the batch, Easy Builder writes your notes, grouped and sorted, to `<produc
   ```
 - The file is written whenever at least one profile builds. With no notes, it only has the Builds table.
 - The notes are saved in the version asset. The detail level, history file, AI choice and timeout are the same for every version, and are saved per user in `UserSettings/EasyBuilderSettings.asset`, like the profile selection.
-- Notes written in the window before v2.2 move into the first version you create.
 
 ### **Auto Generate**
 Pick an AI in the **AI** list under **Options** in the Version section, then click **Generate** next to the version's commit range. The list always shows every supported AI; one that isn't installed is marked *(not installed)*, with a note on how to install it, and can't be used until it is.
@@ -475,7 +464,7 @@ Set **History File** under **Options** (for example `CHANGELOG.md`, relative to 
 - **ui:** Button overlap on small screens
 ```
 
-Rebuilding the same version and build number replaces its entry instead of adding a second one. Nothing is added when a build fails or the notes are empty. On CI, pass the notes with `-ebChangelog` or `-ebChangelogFile` (see below).
+Rebuilding the same version and build number replaces its entry instead of adding a second one. Nothing is added when a build fails or the notes are empty. On CI, set it with `-ebChangelogHistory` (see below).
 
 ---
 
@@ -483,33 +472,38 @@ Rebuilding the same version and build number replaces its entry instead of addin
 Create a keystore profile with **Create → Easy Builder → New Keystore Profile** and select it in the window.
 The asset stores only the keystore path and alias. Passwords are read from, in order:
 1. The environment variables named in the profile (`EASYBUILDER_KEYSTORE_PASS` and `EASYBUILDER_KEYALIAS_PASS` by default), for CI
-2. The passwords entered in the profile's inspector, which are saved in this machine's EditorPrefs
+2. The passwords entered in the keystore profile's Inspector or in the window's **Signing** section (the same fields), which are saved in this machine's EditorPrefs
 
 If no keystore profile is selected, the keystore set in Player Settings is used unchanged.
-Profiles from v1.x that still hold passwords in the asset keep working, and the inspector offers to move the passwords out.
 
 ---
 
 ## **Command Line / CI**
+Easy Builder has three entry points. Each exits Unity with code 0 when it succeeded, and 1 otherwise.
+
+| Entry point | What it does |
+|---|---|
+| `EasyBuilder.BuildRunner.BuildFromCommandLine` | Builds the profiles. |
+| `EasyBuilder.PlayerScriptsCheck.CheckFromCommandLine` | Compiles each profile's player scripts with its defines, without building. See [Check Player Scripts](#check-player-scripts). |
+| `EasyBuilder.StripVerifier.VerifyFromCommandLine` | Checks a finished build for what strip profiles and defines leave out. See [Checking that it works](#checking-that-it-works). |
+
+### **Build**
 ```
 Unity -batchmode -quit -projectPath . -buildTarget Android ^
       -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine ^
+      -ebVersionProfile "Assets/Versions/Version 1.2.0.asset" ^
       -ebProfiles "Assets/Profiles/Store.asset;Assets/Profiles/Demo.asset" ^
       -ebKeystore Assets/Profiles/Release.asset ^
-      -ebVersionProfile "Assets/Versions/Version 1.2.0.asset" ^
       -ebOutput Builds
 ```
 | Argument | |
 |---|---|
 | `-ebOutput <folder>` | Required. Where builds are written. |
+| `-ebVersionProfile <path or GUID>` | The version to build: its version, build number and notes. Defaults to the window's selection, which CI machines usually don't have, so pass it there. |
 | `-ebProfiles "<a>;<b>"` | Profile asset paths or GUIDs. Defaults to the window's selection. |
 | `-ebKeystore <path or GUID>` | Keystore profile. Defaults to the window's selection. |
-| `-ebVersionProfile <path or GUID>` | The version to build: its version, build number and notes. Defaults to the window's selection, which CI machines usually don't have, so pass it there. |
-| `-ebVersion <version>` | Sets the version before building, without a version profile. Can't be combined with `-ebVersionProfile`. |
-| `-ebBuildNumber <number>` | Sets the build number before building, without a version profile. Can't be combined with `-ebVersionProfile`. |
 | `-ebSkipDependencyResolve` | Skips the EDM4U Android dependency resolve. |
-| `-ebChangelog "<text>"` | Changelog notes. Write `\n` for a line break. Defaults to the version profile's notes. |
-| `-ebChangelogFile <path>` | Reads the changelog notes from a file instead (relative to the project folder or absolute), for example one your pipeline generates from `git log`. Takes priority over `-ebChangelog`. |
+| `-ebChangelogFile <path>` | Reads the changelog notes from a file instead of the version profile (relative to the project folder or absolute), for example one your pipeline generates from `git log`. |
 | `-ebChangelogHistory <path>` | Running changelog to add this version to (relative to the project folder or absolute). Defaults to the window's setting. |
 | `-ebChangelogDetail <level>` | `Brief`, `Normal` or `Detailed`. Defaults to the window's setting. |
 | `-ebChangelogLanguage <en\|fa>` | Language of the changelog files' headings: `en` or `fa` (Persian). Defaults to the window's setting. |
@@ -518,12 +512,28 @@ Unity -batchmode -quit -projectPath . -buildTarget Android ^
 For example, to use the commit messages since the last tag as the notes (bash):
 ```bash
 git log $(git describe --tags --abbrev=0)..HEAD --no-merges --pretty=format:"%s" > notes.md
-Unity ... -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine -ebOutput Builds -ebChangelogFile notes.md -ebChangelogHistory CHANGELOG.md
+Unity ... -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine -ebVersionProfile "Assets/Versions/Version 1.2.0.asset" -ebOutput Builds -ebChangelogFile notes.md -ebChangelogHistory CHANGELOG.md
 ```
 
-Unity exits with code 0 when every profile built and every [post-build action](#post-build-actions) ran without an error, and 1 otherwise.
+The build fails when a profile fails or a [post-build action](#post-build-actions) throws.
 
-To check a finished build for what its strip profiles leave out, see [Checking that it works](#checking-that-it-works).
+### **Check player scripts**
+Run it before building, to find errors in code behind a profile's defines in seconds:
+```
+Unity -batchmode -projectPath . -buildTarget Android ^
+      -executeMethod EasyBuilder.PlayerScriptsCheck.CheckFromCommandLine ^
+      -ebProfiles "Assets/Profiles/Store.asset;Assets/Profiles/Demo.asset"
+```
+
+### **Verify a build**
+```
+Unity -batchmode -projectPath . -buildTarget Android ^
+      -executeMethod EasyBuilder.StripVerifier.VerifyFromCommandLine ^
+      -ebStripProfiles "Assets/Profiles/GooglePlayStrip.asset" -ebBuildFile Builds/game.aab
+```
+
+`-ebStripProfiles` also takes build profiles: the build is checked for what their strip profiles and Extra Scripting
+Defines leave out.
 
 ---
 
@@ -531,14 +541,28 @@ To check a finished build for what its strip profiles leave out, see [Checking t
 - **Addressables** (1.19.11 or newer) are detected automatically, so no define symbol is needed. Content is built before each profile, and *Build Addressables on Player Build* is switched off during the batch so it isn't built twice.
 - **External Dependency Manager (EDM4U)** is detected automatically. Android dependencies are force-resolved before each Android build; turn off **Resolve Android Dependencies** in the window's Output section if you don't need it.
 
-The `ADDRESSABLE_ACTIVE` and `GOOGLE_PLAY_ACTIVE` define symbols from v1.x are no longer needed.
-
 ---
 
-## **Upgrading from v1.x**
+## **Upgrading**
+
+### **From v2.4**
+- On the command line, builds always use a version asset: `-ebVersion` and `-ebBuildNumber` are gone, so pass
+  `-ebVersionProfile`. `-ebChangelog` is gone too: write the notes to a file and pass `-ebChangelogFile`. A build given
+  a removed argument fails with a message saying what to use.
+- `BuildRunner.IncrementBuildNumber` is gone: use the version's **+1**. `KeystoreProfileSO.ClearKeystore` is gone: set
+  `PlayerSettings.Android.useCustomKeystore = false` yourself. The `IBuildProfile` interface is gone.
+- The **New Sample Profile** menu item and the *Sample Build Profile SO* asset are gone. Profiles made with that menu
+  item still load.
+
+### **From v2.1 and earlier**
+- Notes written in the window before v2.2 move into the first version you create.
+
+### **From v1.x**
 - The classes are now in the `EasyBuilder` namespace; add `using EasyBuilder;` to your custom profiles.
 - `RevertProfile` is now virtual. Override it to undo your own changes.
 - Your profile selection is imported from `Assets/Plugins/buildProfile.txt` the first time you open the window. You can delete that file afterwards.
 - Easy Builder no longer turns off the custom keystore when no keystore profile is selected.
+- Keystore profiles that still hold passwords in the asset keep working, and the inspector offers to move the passwords out.
+- The `ADDRESSABLE_ACTIVE` and `GOOGLE_PLAY_ACTIVE` define symbols are no longer needed.
 
 ---

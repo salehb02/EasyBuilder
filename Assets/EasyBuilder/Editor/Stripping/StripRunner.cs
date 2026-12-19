@@ -22,14 +22,8 @@ namespace EasyBuilder
         private static StripBuildContext _context;
         private static ProjectChangeTracker _tracker;
 
-        /// <summary>The steps of the build being made, empty when no strip profile is applied.</summary>
-        public static IReadOnlyList<StripStep> ActiveSteps => Steps;
-
         /// <summary>Whether the build being made leaves this plugin out.</summary>
         public static bool IsPluginExcluded(string assetPath) => ExcludedPlugins.Contains(assetPath);
-
-        /// <summary>The plugins the build being made leaves out.</summary>
-        public static IEnumerable<string> ExcludedPluginPaths => ExcludedPlugins;
 
         public static void Begin(BaseBuildProfileSO profile, BuildTarget target)
         {
@@ -86,11 +80,7 @@ namespace EasyBuilder
             }
 
             if (_tracker is { IsEmpty: false })
-            {
-                _tracker.RestoreInMemory();
-                AssetDatabase.SaveAssets();
-                _tracker.RestoreFiles();
-            }
+                _tracker.Restore();
 
             Steps.Clear();
             ExcludedPlugins.Clear();
@@ -113,22 +103,25 @@ namespace EasyBuilder
         }
 
         /// <summary>
-        /// Checks the finished build for what the strip profiles left out. Adds the problems to <paramref name="failures"/>
-        /// when a strip profile asks to fail the build for them.
+        /// Checks the finished build for what the profile's strip profiles and scripting defines left out. Adds the
+        /// problems to <paramref name="failures"/> unless every strip profile of the profile turns failing off.
         /// </summary>
         public static List<StripFinding> CheckBuild(BaseBuildProfileSO profile, BuildTarget target, string outputPath, BuildReport report, List<string> failures)
         {
-            var stripProfiles = profile.StripProfiles;
+            var checks = StripVerifier.CollectChecks(profile, BuildRunner.ActiveScriptingDefines, target);
 
-            if (stripProfiles.Count == 0)
+            // Nothing is left out, so there is nothing to check.
+            if (checks.Checks.Count == 0)
                 return new List<StripFinding>();
 
-            var findings = StripVerifier.Verify(stripProfiles, target, outputPath, report);
+            var findings = StripVerifier.Verify(checks, outputPath, report);
             var errors = findings.Where(finding => finding.Severity == StripSeverity.Error).ToList();
 
             StripVerifier.Log($"'{profile.name}'", outputPath, findings);
 
-            if (errors.Count > 0 && stripProfiles.Any(strip => strip.FailBuildWhenCheckFails))
+            var stripProfiles = profile.StripProfiles;
+
+            if (errors.Count > 0 && (stripProfiles.Count == 0 || stripProfiles.Any(strip => strip.FailBuildWhenCheckFails)))
                 failures.AddRange(errors.Select(error => error.Message));
 
             return findings;

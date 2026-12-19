@@ -44,6 +44,7 @@ namespace EasyBuilder
         // "feat: text", "fix(ui): text", "feat!: text"; an optional bullet in front.
         private static readonly Regex TypedLinePattern = new(@"^(?<type>[A-Za-z]+)(\((?<scope>[^)]*)\))?(?<breaking>!)?:\s*(?<text>.+)$");
         private static readonly Regex BulletPattern = new(@"^([-*+]|\d+[.)])\s+");
+        private static readonly Regex CheckboxPattern = new(@"^\[[ xX]\]\s*");
         private static readonly Regex HeadingPattern = new(@"^#{1,6}\s");
 
         private sealed class Category
@@ -220,7 +221,7 @@ namespace EasyBuilder
                     continue;
                 }
 
-                line = Regex.Replace(BulletPattern.Replace(line, string.Empty), @"^\[[ xX]\]\s*", string.Empty);
+                line = StripListMarker(line);
 
                 if (line.Length > 0)
                     text.Append("- [ ] ").Append(line).Append('\n');
@@ -228,6 +229,13 @@ namespace EasyBuilder
 
             return text.ToString().TrimEnd('\n');
         }
+
+        /// <summary>A list line without its bullet or number and without a checkbox: "- [ ] text" and "1. text" become "text".</summary>
+        public static string StripListMarker(string line) =>
+            CheckboxPattern.Replace(BulletPattern.Replace(line.Trim(), string.Empty), string.Empty);
+
+        // "fix(ui): text", with or without a bullet in front.
+        private static Match MatchTypedLine(string line) => TypedLinePattern.Match(BulletPattern.Replace(line.Trim(), string.Empty));
 
         private static List<Item> Parse(string notes)
         {
@@ -296,7 +304,7 @@ namespace EasyBuilder
                     continue;
                 }
 
-                var match = TypedLinePattern.Match(BulletPattern.Replace(rawLine.Trim(), string.Empty));
+                var match = MatchTypedLine(rawLine);
                 var category = match.Success ? FindCategory(match.Groups["type"].Value) : null;
                 entries.Add((Array.IndexOf(Categories, category ?? Other), rawLine.Trim()));
             }
@@ -311,7 +319,7 @@ namespace EasyBuilder
         /// </summary>
         public static bool IsListedAt(string line, ChangelogDetail detail)
         {
-            var match = TypedLinePattern.Match(BulletPattern.Replace(line.Trim(), string.Empty));
+            var match = MatchTypedLine(line);
 
             if (!match.Success || match.Groups["breaking"].Success)
                 return true;
@@ -328,7 +336,7 @@ namespace EasyBuilder
         /// <summary>True for a line like "fix(ui): text" with a known type, with or without a bullet.</summary>
         public static bool IsTypedLine(string line)
         {
-            var match = TypedLinePattern.Match(BulletPattern.Replace(line.Trim(), string.Empty));
+            var match = MatchTypedLine(line);
             return match.Success && FindCategory(match.Groups["type"].Value) is { } category && category != Other;
         }
 
@@ -341,20 +349,6 @@ namespace EasyBuilder
                    ?? Categories.FirstOrDefault(category => category.Types.Any(type => type.Length > 3 && key.Contains(type)));
         }
 
-        /// <summary>Resolves a path relative to the project folder (the folder that holds Assets/).</summary>
-        public static string ResolvePath(string path) =>
-            Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(ProjectFolder, path));
-
-        public static string ProjectFolder => Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
-
-        /// <summary>A path inside the project folder as a relative path, so it works on every machine.</summary>
-        public static string ToProjectRelative(string path)
-        {
-            var full = Path.GetFullPath(path).Replace('\\', '/');
-            var project = ProjectFolder.Replace('\\', '/').TrimEnd('/') + "/";
-            return full.StartsWith(project, StringComparison.OrdinalIgnoreCase) ? full.Substring(project.Length) : full;
-        }
-
         public static void Validate(string historyFile, List<string> errors)
         {
             if (string.IsNullOrWhiteSpace(historyFile))
@@ -362,7 +356,7 @@ namespace EasyBuilder
 
             try
             {
-                if (Directory.Exists(ResolvePath(historyFile)))
+                if (Directory.Exists(ProjectPaths.Resolve(historyFile)))
                     errors.Add($"The changelog history file '{historyFile}' is a folder. Pick a file such as CHANGELOG.md.");
             }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
@@ -381,7 +375,7 @@ namespace EasyBuilder
             var product = PlayerSettings.productName?.Trim();
 
             if (string.IsNullOrEmpty(product))
-                product = Path.GetFileName(ProjectFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                product = Path.GetFileName(ProjectPaths.ProjectFolder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
             var fileName = BuildRunner.SanitizeFileName(
                 $"{product}_Changelog_v{PlayerSettings.bundleVersion}_{BuildRunner.GetBuildNumber(target)}.md");
@@ -398,7 +392,7 @@ namespace EasyBuilder
         public static string UpdateHistory(string historyFile, string notes, ChangelogDetail detail, BuildTarget target,
             ChangelogLanguage language = ChangelogLanguage.English)
         {
-            var path = ResolvePath(historyFile);
+            var path = ProjectPaths.Resolve(historyFile);
             // The entry heading stays in this form in every language: rebuilding finds and replaces its entry by it.
             var heading = $"{EntryPrefix}v{PlayerSettings.bundleVersion} (build {BuildRunner.GetBuildNumber(target)})";
             var entry = $"{heading} - {DateTime.Now:yyyy-MM-dd}\n\n{Format(notes, detail, "### ", language)}\n";

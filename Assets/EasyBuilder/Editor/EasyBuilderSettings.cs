@@ -14,12 +14,10 @@ namespace EasyBuilder
     [FilePath("UserSettings/EasyBuilderSettings.asset", FilePathAttribute.Location.ProjectFolder)]
     internal sealed class EasyBuilderSettings : ScriptableSingleton<EasyBuilderSettings>
     {
-        public const string ProfilesProperty = nameof(profiles);
         public const string KeystoreProperty = nameof(keystore);
         public const string ResolveDependenciesProperty = nameof(forceResolveAndroidDependencies);
         public const string OutputFolderProperty = nameof(lastOutputFolder);
         public const string OpenOutputFolderProperty = nameof(openOutputFolderWhenDone);
-        public const string VersionProfileProperty = nameof(versionProfile);
         public const string ChangelogHistoryFileProperty = nameof(changelogHistoryFile);
         public const string ChangelogDetailProperty = nameof(changelogDetail);
         public const string ChangelogAITimeoutProperty = nameof(changelogAITimeout);
@@ -51,18 +49,27 @@ namespace EasyBuilder
         public bool ContainsProfile(BaseBuildProfileSO profile) => profile != null && profiles.Contains(profile);
 
         /// <summary>Adds a profile to the window's list (filling an empty slot if there is one). Undoable.</summary>
-        public void AddProfile(BaseBuildProfileSO profile)
+        public void AddProfile(BaseBuildProfileSO profile) => AddProfiles(new[] { profile });
+
+        /// <summary>Adds the profiles that aren't in the window's list yet, filling empty slots first. Undoable.</summary>
+        public void AddProfiles(IEnumerable<BaseBuildProfileSO> toAdd)
         {
-            if (profile == null || profiles.Contains(profile))
+            var added = toAdd.Where(profile => profile != null && !profiles.Contains(profile)).Distinct().ToList();
+
+            if (added.Count == 0)
                 return;
 
             Undo.RecordObject(this, "Add Easy Builder Profile");
-            var emptySlot = profiles.IndexOf(null);
 
-            if (emptySlot >= 0)
-                profiles[emptySlot] = profile;
-            else
-                profiles.Add(profile);
+            foreach (var profile in added)
+            {
+                var emptySlot = profiles.IndexOf(null);
+
+                if (emptySlot >= 0)
+                    profiles[emptySlot] = profile;
+                else
+                    profiles.Add(profile);
+            }
 
             SaveSettings();
         }

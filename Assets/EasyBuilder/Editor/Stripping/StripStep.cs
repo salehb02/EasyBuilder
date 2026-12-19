@@ -39,9 +39,6 @@ namespace EasyBuilder
         /// <summary>One or two sentences shown under the step's title.</summary>
         public virtual string Help => null;
 
-        /// <summary>Scripting defines this step adds to the build (the player's scripts only).</summary>
-        public virtual IEnumerable<string> GetScriptingDefines() => Array.Empty<string>();
-
         /// <summary>Adds a message for each problem that would make the build fail or come out wrong.</summary>
         public virtual void Validate(BuildTarget target, List<string> errors) { }
 
@@ -65,7 +62,7 @@ namespace EasyBuilder
 
         /// <summary>
         /// Adds what the finished build must not contain. Easy Builder checks the build file after the build, and the
-        /// strip profile's Verify Build File does the same for any build.
+        /// strip profile's Verify Build… does the same for any build.
         /// </summary>
         public virtual void AddChecks(StripCheckList checks) { }
     }
@@ -104,17 +101,13 @@ namespace EasyBuilder
     {
         private readonly List<StripFinding> _findings = new();
 
-        public StripPreview(BuildTarget target, IReadOnlyCollection<string> defines)
+        public StripPreview(BuildTarget target)
         {
             Target = target;
-            Defines = defines;
         }
 
         /// <summary>The build target the preview is for (the active one).</summary>
         public BuildTarget Target { get; }
-
-        /// <summary>The scripting defines the build would get from the strip profiles being previewed.</summary>
-        public IReadOnlyCollection<string> Defines { get; }
 
         public IReadOnlyList<StripFinding> Findings => _findings;
 

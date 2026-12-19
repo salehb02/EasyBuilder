@@ -27,20 +27,8 @@ namespace EasyBuilder
         public static bool Check(BaseBuildProfileSO profile, BuildTarget target, List<string> errors)
         {
             // The same defines the build gets, including any a custom profile adds in ConfigureBuildOptions.
-            var options = new BuildPlayerOptions { target = target, targetGroup = BuildPipeline.GetBuildTargetGroup(target) };
-            profile.ConfigureBuildOptions(ref options);
-            return Check($"'{profile.name}'", options.extraScriptingDefines ?? Array.Empty<string>(), target, errors);
-        }
+            var defines = BuildRunner.GetBuildDefines(profile, target);
 
-        /// <summary>
-        /// Compiles the player scripts for <paramref name="target"/> with a strip profile's defines alone, as a build
-        /// profile that only adds this strip profile would.
-        /// </summary>
-        public static bool Check(StripProfileSO strip, BuildTarget target, List<string> errors) =>
-            Check($"strip profile '{strip.name}'", strip.GetScriptingDefines(), target, errors);
-
-        private static bool Check(string name, string[] defines, BuildTarget target, List<string> errors)
-        {
             var settings = new ScriptCompilationSettings
             {
                 target = target,
@@ -72,7 +60,7 @@ namespace EasyBuilder
                 Application.logMessageReceived -= Collect;
             }
 
-            var label = $"{name} ({target}, defines: {(defines.Length == 0 ? "none" : string.Join(", ", defines))})";
+            var label = $"'{profile.name}' ({target}, defines: {(defines.Length == 0 ? "none" : string.Join(", ", defines))})";
             var compiled = result.assemblies?.Count ?? 0;
             var success = compiled > 0 && compileErrors.Count == 0;
 
@@ -116,21 +104,15 @@ namespace EasyBuilder
         /// </summary>
         public static void CheckFromCommandLine()
         {
-            var args = Environment.GetCommandLineArgs();
-            var index = Array.IndexOf(args, "-ebProfiles");
-            var entries = index >= 0 && index + 1 < args.Length
-                ? args[index + 1].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                : Array.Empty<string>();
+            var entries = CommandLine.GetList(CommandLine.Arguments, "-ebProfiles");
+            var allPassed = entries.Count > 0;
 
-            var allPassed = entries.Length > 0;
-
-            if (entries.Length == 0)
+            if (entries.Count == 0)
                 Debug.LogError("[EasyBuilder] Pass the profiles to check with -ebProfiles \"<a>;<b>\".");
 
-            foreach (var entry in entries.Select(entry => entry.Trim()))
+            foreach (var entry in entries)
             {
-                var path = AssetDatabase.GUIDToAssetPath(entry);
-                var profile = AssetDatabase.LoadAssetAtPath<BaseBuildProfileSO>(string.IsNullOrEmpty(path) ? entry : path);
+                var profile = CommandLine.LoadAsset<BaseBuildProfileSO>(entry);
 
                 if (profile == null)
                 {
@@ -142,7 +124,7 @@ namespace EasyBuilder
                 allPassed &= Check(profile, EditorUserBuildSettings.activeBuildTarget, null);
             }
 
-            EditorApplication.Exit(allPassed ? 0 : 1);
+            CommandLine.Exit(allPassed);
         }
     }
 }

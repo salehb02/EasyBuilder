@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
@@ -177,14 +176,8 @@ namespace EasyBuilder
                 return;
 
             // Store keystores inside the project as relative paths so the profile works on every machine.
-            var projectFolder = Path.GetFullPath(Path.Combine(Application.dataPath, "..")).Replace('\\', '/').TrimEnd('/') + "/";
-            selected = selected.Replace('\\', '/');
-
-            if (selected.StartsWith(projectFolder, StringComparison.OrdinalIgnoreCase))
-                selected = selected.Substring(projectFolder.Length);
-
             serializedObject.Update();
-            pathProperty.stringValue = selected;
+            pathProperty.stringValue = ProjectPaths.ToRelative(selected);
             serializedObject.ApplyModifiedProperties();
         }
     }

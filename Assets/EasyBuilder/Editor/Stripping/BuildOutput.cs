@@ -107,9 +107,6 @@ namespace EasyBuilder
         /// <summary>An Android App Bundle: entries are under the module's folder, e.g. base/assets/.</summary>
         public bool IsAppBundle => _archives.Any(entry => entry.label.EndsWith(".aab", StringComparison.OrdinalIgnoreCase));
 
-        /// <summary>Has compiled Java code (classes*.dex), so Java packages can be checked.</summary>
-        public bool HasDex => DexEntries.Any();
-
         public static BuildOutput Open(string path) => new(path);
 
         /// <summary>Every file in the build.</summary>

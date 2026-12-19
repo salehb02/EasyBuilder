@@ -58,15 +58,31 @@ namespace EasyBuilder
         public static bool HasFocus(VisualElement element) =>
             element.focusController?.focusedElement is VisualElement focused && (focused == element || element.Contains(focused));
 
-        /// <summary>A bordered box with a bold title and an optional one-line explanation.</summary>
-        public static VisualElement CreateSection(string title, string description = null)
+        /// <summary>Selects an asset and highlights it in the Project window, so it can be edited in the Inspector.</summary>
+        public static void SelectAsset(UnityEngine.Object asset)
         {
-            var section = new VisualElement();
+            if (asset == null)
+                return;
+
+            Selection.activeObject = asset;
+            EditorGUIUtility.PingObject(asset);
+        }
+
+        /// <summary>The bordered box of a section, used by <see cref="CreateSection"/> and <see cref="CollapsibleSection"/>.</summary>
+        public static void StyleSection(VisualElement section)
+        {
             section.style.marginTop = 8;
             section.style.paddingTop = section.style.paddingBottom = 6;
             section.style.paddingLeft = section.style.paddingRight = 6;
             SetBorder(section, 1, BorderColor, 4);
             section.style.backgroundColor = EditorGUIUtility.isProSkin ? new Color(1, 1, 1, 0.03f) : new Color(1, 1, 1, 0.35f);
+        }
+
+        /// <summary>A bordered box with a bold title and an optional one-line explanation.</summary>
+        public static VisualElement CreateSection(string title, string description = null)
+        {
+            var section = new VisualElement();
+            StyleSection(section);
 
             var header = new Label(title);
             header.style.unityFontStyleAndWeight = FontStyle.Bold;
@@ -158,12 +174,7 @@ namespace EasyBuilder
         public CollapsibleSection(string title, string prefsKey, bool openByDefault = true)
         {
             _prefsKey = prefsKey;
-
-            style.marginTop = 8;
-            style.paddingTop = style.paddingBottom = 6;
-            style.paddingLeft = style.paddingRight = 6;
-            EditorUI.SetBorder(this, 1, EditorUI.BorderColor, 4);
-            style.backgroundColor = EditorGUIUtility.isProSkin ? new Color(1, 1, 1, 0.03f) : new Color(1, 1, 1, 0.35f);
+            EditorUI.StyleSection(this);
 
             var header = new VisualElement { tooltip = "Click to show or hide." };
             header.style.flexDirection = FlexDirection.Row;

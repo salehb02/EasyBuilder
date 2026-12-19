@@ -6,8 +6,8 @@ using UnityEngine;
 namespace EasyBuilder
 {
     /// <summary>
-    /// What the finished build must not contain, checked after each build and by Verify Build File. Use it to check
-    /// what other steps can't check on their own, such as the code of a Gradle dependency.
+    /// What the finished build must not contain, checked after each build and by the strip profile's Verify Build…
+    /// check. Use it to check what other steps can't check on their own, such as the code of a Gradle dependency.
     /// </summary>
     [Serializable]
     public sealed class BuildMustNotContainStep : StripStep

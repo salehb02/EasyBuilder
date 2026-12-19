@@ -29,8 +29,6 @@ namespace EasyBuilder
         /// <summary>Raised when the profile's values change, from here, the Inspector or Undo.</summary>
         public event Action Changed;
 
-        public VersionProfileSO Profile => _profile;
-
         public bool IsGenerating => _cancellation != null;
 
         public VersionProfileFields()

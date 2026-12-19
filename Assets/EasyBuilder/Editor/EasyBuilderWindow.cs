@@ -1,9 +1,11 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
+using UnityEditor.Compilation;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
 using UnityEngine;
@@ -14,7 +16,6 @@ namespace EasyBuilder
 {
     public class EasyBuilderWindow : EditorWindow
     {
-        private const string Version = "2.5";
         private const int MaxDialogLength = 1500;
         private const long ValidationIntervalMs = 2000;
 
@@ -42,12 +43,50 @@ namespace EasyBuilder
         private Button _openOutputButton;
         private bool _buildQueued;
 
+        private static string _packageVersion;
+
+        [Serializable]
+        private sealed class PackageManifest
+        {
+#pragma warning disable CS0649 // Set by JsonUtility.
+            public string version;
+#pragma warning restore CS0649
+        }
+
         [MenuItem("Tools/DevDude/Easy Builder")]
         public static void OpenBuilder()
         {
             var window = GetWindow<EasyBuilderWindow>();
-            window.titleContent = new GUIContent($"Easy Builder (v{Version})");
+            window.titleContent = CreateTitle();
             window.minSize = new Vector2(380, 420);
+        }
+
+        private static GUIContent CreateTitle()
+        {
+            _packageVersion ??= ReadPackageVersion();
+            return new GUIContent(string.IsNullOrEmpty(_packageVersion) ? "Easy Builder" : $"Easy Builder (v{_packageVersion})");
+        }
+
+        // The version is written in package.json only.
+        private static string ReadPackageVersion()
+        {
+            // Installed with the Package Manager.
+            var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(EasyBuilderWindow).Assembly);
+
+            if (package != null)
+                return package.version;
+
+            // Imported into Assets: package.json is next to the Editor folder.
+            try
+            {
+                var asmdef = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("EasyBuilder.Editor");
+                var manifest = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(asmdef)), "package.json");
+                return File.Exists(manifest) ? JsonUtility.FromJson<PackageManifest>(File.ReadAllText(manifest))?.version ?? string.Empty : string.Empty;
+            }
+            catch (Exception e) when (e is IOException || e is ArgumentException || e is UnauthorizedAccessException)
+            {
+                return string.Empty;
+            }
         }
 
         /// <summary>Opens the window, or focuses it if it's already open.</summary>
@@ -78,7 +117,7 @@ namespace EasyBuilder
 
         public void CreateGUI()
         {
-            titleContent = new GUIContent($"Easy Builder (v{Version})");
+            titleContent = CreateTitle();
             minSize = new Vector2(380, 420);
 
             var settings = EasyBuilderSettings.instance;
@@ -164,16 +203,7 @@ namespace EasyBuilder
             _versionPopupHolder.style.flexShrink = 1;
             pickRow.Add(_versionPopupHolder);
 
-            _selectVersionButton = new Button(() =>
-            {
-                var profile = EasyBuilderSettings.instance.VersionProfile;
-
-                if (profile == null)
-                    return;
-
-                Selection.activeObject = profile;
-                EditorGUIUtility.PingObject(profile);
-            })
+            _selectVersionButton = new Button(() => SelectAsset(EasyBuilderSettings.instance.VersionProfile))
             {
                 text = "Select",
                 tooltip = "Show the version asset in the Project window.",
@@ -414,8 +444,18 @@ namespace EasyBuilder
                 menu.AddDisabledItem(new GUIContent("Every profile asset is already in the list"));
 
             menu.AddSeparator(string.Empty);
-            menu.AddItem(new GUIContent("New Profile…"), false,
-                () => CreateAssetInto<BaseBuildProfileSO>("New Build Profile", EasyBuilderSettings.ProfilesProperty, addToList: true));
+            menu.AddItem(new GUIContent("New Profile…"), false, () =>
+            {
+                var profile = CreateAsset<BaseBuildProfileSO>("New Build Profile", settings.ProfileList.FirstOrDefault(entry => entry != null));
+
+                if (profile == null)
+                    return;
+
+                settings.AddProfile(profile);
+                _settings.Update();
+                _profileList.Refresh();
+                RefreshValidation();
+            });
             menu.DropDown(button.worldBound);
         }
 
@@ -431,23 +471,23 @@ namespace EasyBuilder
             keystoreField.style.flexShrink = 1;
             keystoreRow.Add(keystoreField);
 
-            _editKeystoreButton = new Button(() =>
-            {
-                var keystore = EasyBuilderSettings.instance.Keystore;
-
-                if (keystore == null)
-                    return;
-
-                Selection.activeObject = keystore;
-                EditorGUIUtility.PingObject(keystore);
-            })
+            _editKeystoreButton = new Button(() => SelectAsset(EasyBuilderSettings.instance.Keystore))
             {
                 text = "Edit",
                 tooltip = "Select the keystore profile to edit its file and alias in the Inspector.",
             };
             keystoreRow.Add(_editKeystoreButton);
             keystoreRow.Add(new Button(() =>
-                CreateAssetInto<KeystoreProfileSO>("New Keystore Profile", EasyBuilderSettings.KeystoreProperty, addToList: false))
+            {
+                var settings = EasyBuilderSettings.instance;
+                var keystore = CreateAsset<KeystoreProfileSO>("New Keystore Profile", settings.Keystore);
+
+                if (keystore == null)
+                    return;
+
+                settings.SetKeystore(keystore);
+                RefreshFromProject();
+            })
             {
                 text = "New…",
                 tooltip = "Create a keystore profile asset and select it.",
@@ -514,11 +554,11 @@ namespace EasyBuilder
         private void BrowseChangelogHistoryFile()
         {
             var current = EasyBuilderSettings.instance.CreateRequest().ChangelogHistoryFile;
-            var folder = string.IsNullOrWhiteSpace(current) ? Changelog.ProjectFolder : Path.GetDirectoryName(Changelog.ResolvePath(current));
+            var folder = string.IsNullOrWhiteSpace(current) ? ProjectPaths.ProjectFolder : Path.GetDirectoryName(ProjectPaths.Resolve(current));
             var path = EditorUtility.SaveFilePanel("Choose changelog history file", folder, "CHANGELOG", "md");
 
             if (!string.IsNullOrEmpty(path))
-                SetSetting(EasyBuilderSettings.ChangelogHistoryFileProperty, property => property.stringValue = Changelog.ToProjectRelative(path));
+                SetSetting(EasyBuilderSettings.ChangelogHistoryFileProperty, property => property.stringValue = ProjectPaths.ToRelative(path));
         }
 
         private VisualElement CreateFooter()
@@ -602,7 +642,17 @@ namespace EasyBuilder
             request.OutputFolder = settings.LastOutputFolder;
 
             var errors = new List<string>();
-            ValidateRequest(request, errors, checkOutputFolder: !string.IsNullOrEmpty(request.OutputFolder));
+            BuildRunner.ValidateBatch(request, errors, checkOutputFolder: !string.IsNullOrEmpty(request.OutputFolder));
+
+            // Each profile's problems are listed under it in the list; here they are only counted, so none shows twice.
+            var target = BuildRunner.ActiveTarget;
+            var profilesWithProblems = request.Profiles.Where(profile => profile != null).GroupBy(profile => profile)
+                .Count(group => group.Count() > 1 || BuildRunner.ValidateProfile(group.Key, target).Count > 0);
+
+            if (profilesWithProblems > 0)
+                errors.Add(profilesWithProblems == 1
+                    ? "A profile in the list has problems, listed under it."
+                    : $"{profilesWithProblems} profiles in the list have problems, listed under them.");
 
             _statusPanel.SetProblems(errors);
 
@@ -633,13 +683,9 @@ namespace EasyBuilder
                 SetSetting(EasyBuilderSettings.OutputFolderProperty, property => property.stringValue = folder);
         }
 
-        private void CreateAssetInto<T>(string defaultName, string propertyName, bool addToList) where T : ScriptableObject
+        // Saves a new asset where the user picks, suggesting the folder of an existing one, and selects it. Null when canceled.
+        private static T CreateAsset<T>(string defaultName, UnityEngine.Object existing) where T : ScriptableObject
         {
-            // Suggest the folder the existing profiles or keystores live in.
-            var settings = EasyBuilderSettings.instance;
-            var existing = addToList
-                ? settings.ProfileList.FirstOrDefault(profile => profile != null) as Object
-                : settings.Keystore;
             var existingPath = existing != null ? AssetDatabase.GetAssetPath(existing) : null;
             var folder = string.IsNullOrEmpty(existingPath) ? "Assets" : Path.GetDirectoryName(existingPath)?.Replace('\\', '/');
 
@@ -647,31 +693,13 @@ namespace EasyBuilder
                 "Choose where to save the new asset.", folder);
 
             if (string.IsNullOrEmpty(path))
-                return;
+                return null;
 
             var asset = CreateInstance<T>();
             AssetDatabase.CreateAsset(asset, path);
             AssetDatabase.SaveAssets();
-
-            SetSetting(propertyName, property =>
-            {
-                if (!addToList)
-                {
-                    property.objectReferenceValue = asset;
-                    return;
-                }
-
-                // Reuse an empty slot at the end of the list if there is one.
-                var count = property.arraySize;
-
-                if (count == 0 || property.GetArrayElementAtIndex(count - 1).objectReferenceValue != null)
-                    property.arraySize = ++count;
-
-                property.GetArrayElementAtIndex(count - 1).objectReferenceValue = asset;
-            });
-
-            Selection.activeObject = asset;
-            EditorGUIUtility.PingObject(asset);
+            SelectAsset(asset);
+            return asset;
         }
 
         private void SetSetting(string propertyName, System.Action<SerializedProperty> change)
@@ -709,7 +737,7 @@ namespace EasyBuilder
             var request = settings.CreateRequest();
             var errors = new List<string>();
 
-            if (!ValidateRequest(request, errors, checkOutputFolder: false))
+            if (!BuildRunner.Validate(request, errors, checkOutputFolder: false))
             {
                 ShowErrors(errors);
                 return;
@@ -739,7 +767,7 @@ namespace EasyBuilder
 
             request.OutputFolder = outputFolder;
 
-            if (!ValidateRequest(request, errors, checkOutputFolder: true))
+            if (!BuildRunner.Validate(request, errors, checkOutputFolder: true))
             {
                 ShowErrors(errors);
                 return;
@@ -754,15 +782,6 @@ namespace EasyBuilder
                 EditorUtility.RevealInFinder(lastBuild);
 
             BuildResultWindow.Open(request, results);
-        }
-
-        // The window always builds a version profile; the command line can also use Player Settings as they are.
-        private static bool ValidateRequest(BuildRunner.Request request, List<string> errors, bool checkOutputFolder)
-        {
-            if (request.Version == null)
-                errors.Add("No version selected. Click New Version to create one.");
-
-            return BuildRunner.Validate(request, errors, checkOutputFolder);
         }
 
         private static void ShowErrors(List<string> errors)

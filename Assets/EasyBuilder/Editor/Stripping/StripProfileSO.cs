@@ -7,9 +7,10 @@ using UnityEngine;
 namespace EasyBuilder
 {
     /// <summary>
-    /// What to leave out of a build: scripting defines, files, Android Gradle dependencies and manifest entries, or your
-    /// own <see cref="StripStep"/> kinds. Assign it to build profiles (Strip Profiles, in their Build section); a profile
-    /// can have several. After each build, the build file is checked for what the steps left out.
+    /// What to leave out of a build: files, Android Gradle dependencies and manifest entries, or your own
+    /// <see cref="StripStep"/> kinds (code is left out with the build profile's Extra Scripting Defines instead). Assign it
+    /// to build profiles (Strip Profiles, in their Build section); a profile can have several. After each build, the build
+    /// file is checked for what the steps left out.
     /// </summary>
     [CreateAssetMenu(menuName = "Easy Builder/New Strip Profile", order = 1)]
     public class StripProfileSO : ScriptableObject
@@ -34,10 +35,6 @@ namespace EasyBuilder
                 steps.Add(step);
         }
 
-        /// <summary>The scripting defines the enabled steps add to the build.</summary>
-        public string[] GetScriptingDefines() =>
-            EnabledSteps.SelectMany(step => step.GetScriptingDefines()).Distinct().ToArray();
-
         public void Validate(BuildTarget target, List<string> errors)
         {
             for (var i = 0; i < steps.Count; i++)
@@ -59,20 +56,18 @@ namespace EasyBuilder
             }
         }
 
-        /// <summary>"3 steps · Defines: GOOGLE_PLAY".</summary>
+        /// <summary>"Exclude Files, Android Manifest Entries".</summary>
         public string Describe()
         {
             var enabled = EnabledSteps.ToList();
-            var text = enabled.Count == 0 ? "No steps" : string.Join(", ", enabled.Select(step => step.Title));
-            var defines = GetScriptingDefines();
-            return defines.Length > 0 ? $"{text}  ·  Defines: {string.Join(", ", defines)}" : text;
+            return enabled.Count == 0 ? "No steps" : string.Join(", ", enabled.Select(step => step.Title));
         }
 
         /// <summary>What these strip profiles would do if the project were built for the target now. Changes nothing.</summary>
         public static StripPreview Preview(IEnumerable<StripProfileSO> profiles, BuildTarget target)
         {
             var list = profiles.Where(profile => profile != null).Distinct().ToList();
-            var preview = new StripPreview(target, list.SelectMany(profile => profile.GetScriptingDefines()).Distinct().ToList());
+            var preview = new StripPreview(target);
 
             foreach (var profile in list)
             {

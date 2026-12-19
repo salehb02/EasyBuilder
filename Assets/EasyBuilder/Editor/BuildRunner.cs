@@ -55,8 +55,8 @@ namespace EasyBuilder
             public bool ForceResolveAndroidDependencies = true;
 
             /// <summary>
-            /// The version to build. Its version and build number are written to Player Settings before building and
-            /// stay there afterwards. When null, Player Settings are used as they are.
+            /// The version to build (required). Its version and build number are written to Player Settings before
+            /// building and stay there afterwards.
             /// </summary>
             public VersionProfileSO Version;
 
@@ -106,7 +106,10 @@ namespace EasyBuilder
             public ulong TotalSize;
             public string Error;
 
-            /// <summary>The check of the build for what its strip profiles leave out; empty without strip profiles.</summary>
+            /// <summary>
+            /// The check of the build for what its strip profiles and scripting defines leave out; empty when they leave
+            /// nothing out.
+            /// </summary>
             public IReadOnlyList<StripFinding> StripCheck = Array.Empty<StripFinding>();
         }
 
@@ -122,8 +125,8 @@ namespace EasyBuilder
 
         /// <summary>
         /// The extra scripting defines of the profile being built (<see cref="ActiveProfile"/>), empty when none is.
-        /// Until <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> runs, these are the profile's own Extra
-        /// Scripting Defines and its strip profiles' defines; from then on, the defines its build options ended up with.
+        /// Until <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> runs, these are the profile's Extra Scripting
+        /// Defines; from then on, the defines its build options ended up with.
         /// </summary>
         public static IReadOnlyList<string> ActiveScriptingDefines { get; private set; } = Array.Empty<string>();
 
@@ -157,6 +160,25 @@ namespace EasyBuilder
         /// </summary>
         public static bool Validate(Request request, List<string> errors, bool checkOutputFolder = true)
         {
+            ValidateBatch(request, errors, checkOutputFolder);
+
+            var profiles = request.Profiles?.Where(profile => profile != null).ToList() ?? new List<BaseBuildProfileSO>();
+
+            foreach (var duplicate in profiles.GroupBy(profile => profile).Where(group => group.Count() > 1))
+                errors.Add($"'{duplicate.Key.name}' is in the profile list more than once, so its builds would overwrite each other.");
+
+            foreach (var profile in profiles.Distinct())
+                errors.AddRange(ValidateProfile(profile, ActiveTarget).Select(error => $"{profile.name}: {error}"));
+
+            return errors.Count == 0;
+        }
+
+        /// <summary>
+        /// What <see cref="Validate"/> checks apart from each profile's own problems (<see cref="ValidateProfile"/>) and
+        /// duplicate profiles, which the window shows next to each profile instead.
+        /// </summary>
+        internal static void ValidateBatch(Request request, List<string> errors, bool checkOutputFolder)
+        {
             var target = ActiveTarget;
 
             if (EditorApplication.isCompiling || EditorApplication.isUpdating)
@@ -170,34 +192,19 @@ namespace EasyBuilder
             else if (!IsModuleInstalled(target))
                 errors.Add($"{target} Build Support is not installed. Add it through Unity Hub.");
 
-            if (request.Version != null)
+            if (request.Version == null)
+            {
+                errors.Add("No version to build. In the window, click New Version to create one; on the command line, pass -ebVersionProfile.");
+            }
+            else
             {
                 var versionErrors = new List<string>();
                 request.Version.Validate(versionErrors);
                 errors.AddRange(versionErrors.Select(error => $"Version '{request.Version.name}': {error}"));
             }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(PlayerSettings.bundleVersion))
-                    errors.Add("Version is empty.");
 
-                if (target == BuildTarget.Android && PlayerSettings.Android.bundleVersionCode < 1)
-                    errors.Add("Build number must be 1 or higher.");
-
-                if (target == BuildTarget.iOS && string.IsNullOrWhiteSpace(PlayerSettings.iOS.buildNumber))
-                    errors.Add("Build number is empty.");
-            }
-
-            var profiles = request.Profiles?.Where(profile => profile != null).ToList() ?? new List<BaseBuildProfileSO>();
-
-            if (profiles.Count == 0)
+            if (request.Profiles == null || !request.Profiles.Any(profile => profile != null))
                 errors.Add("No profiles to build. Add a profile, or switch on one that is turned off.");
-
-            foreach (var duplicate in profiles.GroupBy(profile => profile).Where(group => group.Count() > 1))
-                errors.Add($"'{duplicate.Key.name}' is in the profile list more than once, so its builds would overwrite each other.");
-
-            foreach (var profile in profiles.Distinct())
-                errors.AddRange(ValidateProfile(profile, target).Select(error => $"{profile.name}: {error}"));
 
             if (target == BuildTarget.Android)
             {
@@ -224,8 +231,6 @@ namespace EasyBuilder
                 else if (IsInsideAssetsFolder(request.OutputFolder))
                     errors.Add("The output folder is inside Assets/, so Unity would import the build output. Pick a folder outside Assets.");
             }
-
-            return errors.Count == 0;
         }
 
         /// <summary>The problems with one profile for the given target.</summary>
@@ -238,6 +243,17 @@ namespace EasyBuilder
                 errors.Add("There are no scenes to build. Enable scenes in Build Settings or fill in the profile's scene list.");
 
             return errors;
+        }
+
+        /// <summary>
+        /// The scripting defines a profile's build gets for the target: its Extra Scripting Defines, and any that a custom
+        /// profile's <see cref="BaseBuildProfileSO.ConfigureBuildOptions"/> adds.
+        /// </summary>
+        internal static string[] GetBuildDefines(BaseBuildProfileSO profile, BuildTarget target)
+        {
+            var options = new BuildPlayerOptions { target = target, targetGroup = BuildPipeline.GetBuildTargetGroup(target) };
+            profile.ConfigureBuildOptions(ref options);
+            return options.extraScriptingDefines ?? Array.Empty<string>();
         }
 
         /// <summary>
@@ -401,7 +417,7 @@ namespace EasyBuilder
                 changes.RecordSaves();
 
                 ActiveProfile = profile;
-                ActiveScriptingDefines = profile.GetBuildScriptingDefines();
+                ActiveScriptingDefines = profile.GetExtraScriptingDefines();
 
                 profile.ApplyProfile();
 
@@ -615,38 +631,6 @@ namespace EasyBuilder
             return true;
         }
 
-        public static void IncrementBuildNumber(BuildTarget target)
-        {
-            switch (target)
-            {
-                case BuildTarget.Android:
-                    if (PlayerSettings.Android.bundleVersionCode >= MaxAndroidVersionCode)
-                    {
-                        Debug.LogWarning("[EasyBuilder] The build number is already at Google Play's maximum; not incrementing it.");
-                        return;
-                    }
-
-                    PlayerSettings.Android.bundleVersionCode++;
-                    break;
-
-                case BuildTarget.iOS:
-                    if (!int.TryParse(PlayerSettings.iOS.buildNumber, out var buildNumber))
-                    {
-                        Debug.LogWarning($"[EasyBuilder] Can't increment the iOS build number '{PlayerSettings.iOS.buildNumber}' because it isn't a whole number.");
-                        return;
-                    }
-
-                    PlayerSettings.iOS.buildNumber = (buildNumber + 1).ToString();
-                    break;
-
-                default:
-                    return;
-            }
-
-            AssetDatabase.SaveAssets();
-            Debug.Log($"[EasyBuilder] Build number is now {GetBuildNumber(target)}.");
-        }
-
         public static string Summarize(IReadOnlyList<ProfileResult> results, int profileCount, string outputFolder,
             string changelogPath = null)
         {
@@ -688,20 +672,19 @@ namespace EasyBuilder
         /// <code>
         /// Unity -batchmode -quit -projectPath . -buildTarget Android
         ///       -executeMethod EasyBuilder.BuildRunner.BuildFromCommandLine
+        ///       -ebVersionProfile "Assets/Versions/Version 1.2.0.asset"
         ///       -ebProfiles "Assets/Profiles/Store.asset;Assets/Profiles/Demo.asset" -ebOutput Builds
         /// </code>
         /// Arguments:
         /// <list type="bullet">
         /// <item><c>-ebOutput &lt;folder&gt;</c> (required) where builds are written.</item>
+        /// <item><c>-ebVersionProfile &lt;asset path or GUID&gt;</c> the version to build: its version, build number and
+        /// changelog notes. Defaults to the window's selection, which CI machines usually don't have.</item>
         /// <item><c>-ebProfiles "&lt;a&gt;;&lt;b&gt;"</c> profile asset paths or GUIDs. Defaults to the window's selection.</item>
         /// <item><c>-ebKeystore &lt;asset path or GUID&gt;</c> keystore profile. Defaults to the window's selection.</item>
-        /// <item><c>-ebVersionProfile &lt;asset path or GUID&gt;</c> the version to build: its version, build number and
-        /// changelog notes. Defaults to the window's selection.</item>
-        /// <item><c>-ebVersion &lt;version&gt;</c> and <c>-ebBuildNumber &lt;number&gt;</c> set them before building, without a
-        /// version profile.</item>
         /// <item><c>-ebSkipDependencyResolve</c> skips the EDM4U Android dependency resolve.</item>
-        /// <item><c>-ebChangelog "&lt;text&gt;"</c> or <c>-ebChangelogFile &lt;path&gt;</c> the changes in this version,
-        /// written to a changelog file next to the builds. Defaults to the version profile's notes.</item>
+        /// <item><c>-ebChangelogFile &lt;path&gt;</c> the changes in this version, written to a changelog file next to the
+        /// builds. Defaults to the version profile's notes.</item>
         /// <item><c>-ebChangelogHistory &lt;path&gt;</c> a running changelog (e.g. CHANGELOG.md) to add this version to.
         /// Defaults to the window's setting.</item>
         /// <item><c>-ebChangelogDetail Brief|Normal|Detailed</c> which changes are written. Defaults to the window's setting.</item>
@@ -718,50 +701,47 @@ namespace EasyBuilder
 
             try
             {
-                success = BuildFromArguments(Environment.GetCommandLineArgs());
+                success = BuildFromArguments(CommandLine.Arguments);
             }
             catch (Exception e)
             {
                 Debug.LogException(e);
             }
 
-            if (Application.isBatchMode)
-                EditorApplication.Exit(success ? 0 : 1);
+            CommandLine.Exit(success);
         }
 
         private static bool BuildFromArguments(string[] args)
         {
             var errors = new List<string>();
-            var saved = EasyBuilderSettings.instance.CreateRequest();
+            var settings = EasyBuilderSettings.instance;
 
-            var request = new Request
-            {
-                Profiles = saved.Profiles,
-                Keystore = saved.Keystore,
-                OutputFolder = GetArgument(args, "-ebOutput"),
-                ForceResolveAndroidDependencies = !args.Contains("-ebSkipDependencyResolve"),
-                Version = saved.Version,
-                Changelog = saved.Changelog,
-                ChangelogHistoryFile = saved.ChangelogHistoryFile,
-                ChangelogDetail = saved.ChangelogDetail,
-                ChangelogLanguage = saved.ChangelogLanguage,
-                TestCases = saved.TestCases,
-            };
+            // The window's selection and options, then the arguments on top.
+            var request = settings.CreateRequest();
+            request.OutputFolder = CommandLine.Get(args, "-ebOutput");
+            request.ForceResolveAndroidDependencies = !CommandLine.Has(args, "-ebSkipDependencyResolve");
 
-            var versionProfileArgument = GetArgument(args, "-ebVersionProfile");
+            // Removed arguments fail the build, instead of it silently building another version or other notes.
+            if (CommandLine.Has(args, "-ebVersion") || CommandLine.Has(args, "-ebBuildNumber"))
+                errors.Add("-ebVersion and -ebBuildNumber are no longer supported: pass the version asset with -ebVersionProfile.");
+
+            if (CommandLine.Has(args, "-ebChangelog"))
+                errors.Add("-ebChangelog is no longer supported: write the notes to a file and pass it with -ebChangelogFile.");
+
+            var versionProfileArgument = CommandLine.Get(args, "-ebVersionProfile");
 
             if (versionProfileArgument != null)
             {
-                request.Version = LoadAsset<VersionProfileSO>(versionProfileArgument);
+                request.Version = CommandLine.LoadAsset<VersionProfileSO>(versionProfileArgument);
                 request.Changelog = request.Version != null ? request.Version.Notes : null;
-                request.TestCases = request.Version != null && EasyBuilderSettings.instance.IncludeTestCases ? request.Version.TestCases : null;
+                request.TestCases = request.Version != null && settings.IncludeTestCases ? request.Version.TestCases : null;
 
                 if (request.Version == null)
                     errors.Add($"Version profile not found: {versionProfileArgument}");
             }
 
             // The window's Include Test Cases is saved per user, so CI doesn't have it; this turns it on for one build.
-            if (args.Contains("-ebIncludeTestCases"))
+            if (CommandLine.Has(args, "-ebIncludeTestCases"))
             {
                 if (request.Version == null)
                     errors.Add("-ebIncludeTestCases needs a version profile to read the test cases from. Pass -ebVersionProfile.");
@@ -771,30 +751,24 @@ namespace EasyBuilder
                     request.TestCases = request.Version.TestCases;
             }
 
-            var changelogText = GetArgument(args, "-ebChangelog");
-            var changelogFile = GetArgument(args, "-ebChangelogFile");
+            var changelogFile = CommandLine.Get(args, "-ebChangelogFile");
 
             if (changelogFile != null)
             {
-                var changelogPath = EasyBuilder.Changelog.ResolvePath(changelogFile);
+                var changelogPath = ProjectPaths.Resolve(changelogFile);
 
                 if (File.Exists(changelogPath))
                     request.Changelog = File.ReadAllText(changelogPath);
                 else
                     errors.Add($"Changelog file not found: {changelogFile}");
             }
-            else if (changelogText != null)
-            {
-                // A command line can't easily hold line breaks, so "\n" in the text starts a new line.
-                request.Changelog = changelogText.Replace("\\n", "\n");
-            }
 
-            var historyArgument = GetArgument(args, "-ebChangelogHistory");
+            var historyArgument = CommandLine.Get(args, "-ebChangelogHistory");
 
             if (historyArgument != null)
                 request.ChangelogHistoryFile = historyArgument;
 
-            var detailArgument = GetArgument(args, "-ebChangelogDetail");
+            var detailArgument = CommandLine.Get(args, "-ebChangelogDetail");
 
             if (detailArgument != null)
             {
@@ -804,7 +778,7 @@ namespace EasyBuilder
                     errors.Add($"-ebChangelogDetail must be Brief, Normal or Detailed, got '{detailArgument}'.");
             }
 
-            var languageArgument = GetArgument(args, "-ebChangelogLanguage");
+            var languageArgument = CommandLine.Get(args, "-ebChangelogLanguage");
 
             if (languageArgument != null)
             {
@@ -814,15 +788,13 @@ namespace EasyBuilder
                     errors.Add($"-ebChangelogLanguage must be en or fa, got '{languageArgument}'.");
             }
 
-            var profileArgument = GetArgument(args, "-ebProfiles");
-
-            if (profileArgument != null)
+            if (CommandLine.Has(args, "-ebProfiles"))
             {
                 var profiles = new List<BaseBuildProfileSO>();
 
-                foreach (var entry in profileArgument.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+                foreach (var entry in CommandLine.GetList(args, "-ebProfiles"))
                 {
-                    var profile = LoadAsset<BaseBuildProfileSO>(entry.Trim());
+                    var profile = CommandLine.LoadAsset<BaseBuildProfileSO>(entry);
 
                     if (profile != null)
                         profiles.Add(profile);
@@ -833,11 +805,11 @@ namespace EasyBuilder
                 request.Profiles = profiles;
             }
 
-            var keystoreArgument = GetArgument(args, "-ebKeystore");
+            var keystoreArgument = CommandLine.Get(args, "-ebKeystore");
 
             if (keystoreArgument != null)
             {
-                request.Keystore = LoadAsset<KeystoreProfileSO>(keystoreArgument);
+                request.Keystore = CommandLine.LoadAsset<KeystoreProfileSO>(keystoreArgument);
 
                 if (request.Keystore == null)
                     errors.Add($"Keystore profile not found: {keystoreArgument}");
@@ -845,31 +817,6 @@ namespace EasyBuilder
 
             if (!string.IsNullOrEmpty(request.OutputFolder))
                 request.OutputFolder = Path.GetFullPath(request.OutputFolder);
-
-            var version = GetArgument(args, "-ebVersion");
-            var buildNumber = GetArgument(args, "-ebBuildNumber");
-
-            // A version profile would overwrite them when the build starts.
-            if ((version != null || buildNumber != null) && request.Version != null)
-            {
-                if (versionProfileArgument != null)
-                    errors.Add("Pass either -ebVersionProfile or -ebVersion/-ebBuildNumber, not both.");
-                else
-                    request.Version = null; // Only the window's selection; the arguments win.
-            }
-
-            if (version != null)
-                PlayerSettings.bundleVersion = version;
-
-            if (buildNumber != null)
-            {
-                if (ActiveTarget == BuildTarget.iOS)
-                    PlayerSettings.iOS.buildNumber = buildNumber;
-                else if (int.TryParse(buildNumber, out var versionCode))
-                    PlayerSettings.Android.bundleVersionCode = versionCode;
-                else
-                    errors.Add($"-ebBuildNumber must be a whole number for Android, got '{buildNumber}'.");
-            }
 
             // Validate also fails when argument errors were already collected, so all problems are reported together.
             if (!Validate(request, errors))
@@ -883,22 +830,6 @@ namespace EasyBuilder
             var results = Run(request);
             return results.Count == request.Profiles.Count && results.All(result => result.Result == BuildResult.Succeeded) &&
                    !request.PostBuildActionFailed;
-        }
-
-        private static string GetArgument(string[] args, string name)
-        {
-            var index = Array.IndexOf(args, name);
-            return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
-        }
-
-        private static T LoadAsset<T>(string pathOrGuid) where T : UnityEngine.Object
-        {
-            var path = AssetDatabase.GUIDToAssetPath(pathOrGuid);
-
-            if (string.IsNullOrEmpty(path))
-                path = pathOrGuid;
-
-            return AssetDatabase.LoadAssetAtPath<T>(path);
         }
 
         private static string GetFirstErrors(BuildReport report)

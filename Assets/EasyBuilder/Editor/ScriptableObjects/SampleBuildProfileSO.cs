@@ -1,8 +1,9 @@
-using UnityEngine;
-
 namespace EasyBuilder
 {
-    [CreateAssetMenu(menuName = "Easy Builder/New Sample Profile")]
+    /// <summary>
+    /// An example of a custom profile (see Custom profiles in the README). Not in the Create menu: it changes nothing the
+    /// base profile doesn't. It stays so profiles made with its former New Sample Profile menu item still load.
+    /// </summary>
     public class SampleBuildProfileSO : BaseBuildProfileSO
     {
         public override void ApplyProfile()

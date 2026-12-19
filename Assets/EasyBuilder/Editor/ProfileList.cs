@@ -26,8 +26,6 @@ namespace EasyBuilder
 
         private static EasyBuilderSettings Settings => EasyBuilderSettings.instance;
 
-        public bool HasEmptySlot => Settings.ProfileList.Contains(null);
-
         public ProfileList()
         {
             _rows = new VisualElement();
@@ -54,12 +52,6 @@ namespace EasyBuilder
         {
             if (DescribeState() != _shownState)
                 Rebuild();
-        }
-
-        public void AddEmptySlot()
-        {
-            if (!HasEmptySlot)
-                Modify(() => Settings.ProfileList.Add(null));
         }
 
         private void Rebuild()
@@ -165,11 +157,7 @@ namespace EasyBuilder
             down.SetEnabled(index < count - 1);
             top.Add(down);
 
-            var edit = CreateIconButton("editicon.sml", "…", "Select the profile asset to edit it in the Inspector", () =>
-            {
-                Selection.activeObject = profile;
-                EditorGUIUtility.PingObject(profile);
-            });
+            var edit = CreateIconButton("editicon.sml", "…", "Select the profile asset to edit it in the Inspector", () => SelectAsset(profile));
             edit.SetEnabled(profile != null);
             top.Add(edit);
 
@@ -254,14 +242,16 @@ namespace EasyBuilder
             Undo.RecordObject(Settings, "Edit Easy Builder Profiles");
             change();
             Settings.SaveSettings();
+            RebuildLater();
+        }
 
-            // Rebuild after the current event; the element that raised it is about to be replaced.
+        // After the current event; the element that raised it is about to be replaced.
+        private void RebuildLater() =>
             schedule.Execute(() =>
             {
                 Rebuild();
                 Changed?.Invoke();
             });
-        }
 
         private static BaseBuildProfileSO[] DraggedProfiles() =>
             DragAndDrop.objectReferences.OfType<BaseBuildProfileSO>().ToArray();
@@ -282,20 +272,8 @@ namespace EasyBuilder
                 return;
 
             DragAndDrop.AcceptDrag();
-            Modify(() =>
-            {
-                var profiles = Settings.ProfileList;
-
-                foreach (var profile in dropped.Where(profile => !profiles.Contains(profile)))
-                {
-                    var emptySlot = profiles.IndexOf(null);
-
-                    if (emptySlot >= 0)
-                        profiles[emptySlot] = profile;
-                    else
-                        profiles.Add(profile);
-                }
-            });
+            Settings.AddProfiles(dropped);
+            RebuildLater();
         }
 
         private void SetDropHighlight(bool on) =>

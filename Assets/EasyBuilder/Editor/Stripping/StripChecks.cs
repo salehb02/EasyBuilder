@@ -6,6 +6,8 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEditor.Compilation;
+using UnityEngine;
 
 namespace EasyBuilder
 {
@@ -235,6 +237,95 @@ namespace EasyBuilder
         public override string Description => Subject;
 
         public override StripFinding Run(BuildOutput output, BuildReport report) => Failed(Subject);
+    }
+
+    /// <summary>What a build's extra scripting defines leave out through Define Constraints.</summary>
+    internal static class DefineEffects
+    {
+        [Serializable]
+        private sealed class AssemblyDefinition
+        {
+#pragma warning disable CS0649 // Set by JsonUtility.
+            public string[] defineConstraints;
+#pragma warning restore CS0649
+        }
+
+        /// <summary>Adds the checks that the build has none of the assemblies and plugins these defines leave out.</summary>
+        public static void AddChecks(StripCheckList checks, IEnumerable<string> extraDefines)
+        {
+            var defines = (extraDefines ?? Enumerable.Empty<string>()).ToList();
+
+            if (defines.Count == 0)
+                return;
+
+            foreach (var assembly in AssembliesLeftOut(defines))
+                checks.NoAssembly(assembly);
+
+            foreach (var plugin in PluginsLeftOut(defines, checks.Target))
+                PluginChecks.Add(checks, plugin);
+        }
+
+        /// <summary>The player assemblies whose Define Constraints hold now but not with the extra defines.</summary>
+        public static List<string> AssembliesLeftOut(IEnumerable<string> extraDefines)
+        {
+            var (without, with) = DefineSets(extraDefines);
+            var leftOut = new List<string>();
+
+            foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.PlayerWithoutTestAssemblies))
+            {
+                var path = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(assembly.name);
+
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                    continue;
+
+                string[] constraints;
+
+                try
+                {
+                    constraints = JsonUtility.FromJson<AssemblyDefinition>(File.ReadAllText(path))?.defineConstraints;
+                }
+                catch (ArgumentException)
+                {
+                    continue; // Not valid JSON: Unity reports it.
+                }
+
+                if (constraints == null || constraints.Length == 0)
+                    continue;
+
+                if (PluginDefineConstraints.Satisfies(constraints, without) && !PluginDefineConstraints.Satisfies(constraints, with))
+                    leftOut.Add(assembly.name);
+            }
+
+            return leftOut;
+        }
+
+        /// <summary>The plugins for the target whose Define Constraints hold now but not with the extra defines.</summary>
+        public static List<string> PluginsLeftOut(IEnumerable<string> extraDefines, BuildTarget target)
+        {
+            var (without, with) = DefineSets(extraDefines);
+
+            // Not PluginImporter.GetImporters: during a build it already leaves out the plugins a profile excludes.
+            return PluginImporter.GetAllImporters()
+                .Where(plugin => IsForTarget(plugin, target))
+                .Where(plugin => plugin.DefineConstraints is { Length: > 0 } constraints &&
+                                 PluginDefineConstraints.Satisfies(constraints, without) &&
+                                 !PluginDefineConstraints.Satisfies(constraints, with))
+                .Select(plugin => plugin.assetPath)
+                .ToList();
+        }
+
+        /// <summary>Whether the plugin's import settings include it in builds for the target.</summary>
+        internal static bool IsForTarget(PluginImporter plugin, BuildTarget target) =>
+            plugin.GetCompatibleWithAnyPlatform() ? !plugin.GetExcludeFromAnyPlatform(target) : plugin.GetCompatibleWithPlatform(target);
+
+        // The editor's defines for the active target (the project's and Unity's platform defines), without and with the extra ones.
+        private static (HashSet<string> without, HashSet<string> with) DefineSets(IEnumerable<string> extraDefines)
+        {
+            var without = new HashSet<string>(EditorUserBuildSettings.activeScriptCompilationDefines);
+            var with = new HashSet<string>(without);
+            with.UnionWith(extraDefines ?? Enumerable.Empty<string>());
+            return (without, with);
+        }
     }
 
     /// <summary>The checks that show a plugin is out of a build.</summary>

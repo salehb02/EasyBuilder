@@ -10,16 +10,32 @@ namespace EasyBuilder
 {
     /// <summary>
     /// Checks a finished build (APK, AAB, split APK folder, exported Gradle or Xcode project) for what strip profiles
-    /// leave out. Runs after each Easy Builder build of a profile with strip profiles, from a strip profile's Verify
-    /// Build File, and on the command line.
+    /// and a build profile's scripting defines leave out. Runs after each Easy Builder build, from a strip profile's
+    /// Verify Build…, and on the command line.
     /// </summary>
     public static class StripVerifier
     {
         /// <param name="report">Unity's report of the build, or null for a build file made earlier.</param>
-        public static List<StripFinding> Verify(IEnumerable<StripProfileSO> stripProfiles, BuildTarget target, string buildPath, BuildReport report)
+        public static List<StripFinding> Verify(IEnumerable<StripProfileSO> stripProfiles, BuildTarget target, string buildPath, BuildReport report) =>
+            Verify(StripProfileSO.CollectChecks(stripProfiles, target), buildPath, report);
+
+        /// <summary>
+        /// What a build profile's build must not contain: what its strip profiles leave out, and the assemblies and
+        /// plugins whose Define Constraints its scripting defines exclude.
+        /// </summary>
+        internal static StripCheckList CollectChecks(BaseBuildProfileSO profile, IEnumerable<string> defines, BuildTarget target)
+        {
+            var checks = StripProfileSO.CollectChecks(profile.StripProfiles, target);
+            checks.Source = "Extra Scripting Defines";
+            DefineEffects.AddChecks(checks, defines);
+            checks.Source = null;
+            return checks;
+        }
+
+        /// <param name="report">Unity's report of the build, or null for a build file made earlier.</param>
+        public static List<StripFinding> Verify(StripCheckList checks, string buildPath, BuildReport report)
         {
             var findings = new List<StripFinding>();
-            var checks = StripProfileSO.CollectChecks(stripProfiles, target);
 
             using var output = BuildOutput.Open(buildPath);
 
@@ -31,7 +47,7 @@ namespace EasyBuilder
 
             if (checks.Checks.Count == 0)
             {
-                findings.Add(new StripFinding(StripSeverity.Info, "The strip profiles ask for no checks."));
+                findings.Add(new StripFinding(StripSeverity.Info, "Nothing is left out of this build, so there is nothing to check."));
                 return findings;
             }
 
@@ -79,53 +95,54 @@ namespace EasyBuilder
         /// <summary>
         /// Command line, after a build:
         /// <c>-executeMethod EasyBuilder.StripVerifier.VerifyFromCommandLine -ebStripProfiles "&lt;a&gt;;&lt;b&gt;" -ebBuildFile &lt;path&gt;</c>.
-        /// Profiles are asset paths or GUIDs; build profiles work too (their strip profiles are used). Exits with code 0
-        /// when no check failed, and 1 otherwise.
+        /// Profiles are asset paths or GUIDs. Build profiles work too: the build is checked for what their strip profiles
+        /// and Extra Scripting Defines leave out. Exits with code 0 when no check failed, and 1 otherwise.
         /// </summary>
         public static void VerifyFromCommandLine()
         {
-            var args = Environment.GetCommandLineArgs();
-            var buildFile = GetArgument(args, "-ebBuildFile");
-            var profiles = (GetArgument(args, "-ebStripProfiles") ?? string.Empty)
-                .Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(entry => entry.Trim())
-                .ToList();
-
+            var args = CommandLine.Arguments;
+            var buildFile = CommandLine.Get(args, "-ebBuildFile");
+            var entries = CommandLine.GetList(args, "-ebStripProfiles");
             var success = false;
 
             try
             {
-                if (string.IsNullOrEmpty(buildFile) || profiles.Count == 0)
+                if (string.IsNullOrEmpty(buildFile) || entries.Count == 0)
                 {
                     Debug.LogError("[EasyBuilder] Pass the build with -ebBuildFile <path> and the strip profiles with -ebStripProfiles \"<a>;<b>\".");
                 }
                 else
                 {
-                    var stripProfiles = new List<StripProfileSO>();
+                    var target = EditorUserBuildSettings.activeBuildTarget;
+                    var checks = new StripCheckList(target);
+                    var names = new List<string>();
                     var missing = false;
 
-                    foreach (var entry in profiles)
+                    foreach (var entry in entries)
                     {
-                        var path = AssetDatabase.GUIDToAssetPath(entry);
-                        var asset = AssetDatabase.LoadMainAssetAtPath(string.IsNullOrEmpty(path) ? entry : path);
-
-                        switch (asset)
+                        var asset = CommandLine.LoadAsset<UnityEngine.Object>(entry);
+                        var found = asset switch
                         {
-                            case StripProfileSO strip:
-                                stripProfiles.Add(strip);
-                                break;
-                            case BaseBuildProfileSO build:
-                                stripProfiles.AddRange(build.StripProfiles);
-                                break;
-                            default:
-                                Debug.LogError($"[EasyBuilder] Strip or build profile not found: {entry}");
-                                missing = true;
-                                break;
+                            StripProfileSO strip => StripProfileSO.CollectChecks(new[] { strip }, target),
+                            BaseBuildProfileSO build => CollectChecks(build, BuildRunner.GetBuildDefines(build, target), target),
+                            _ => null,
+                        };
+
+                        if (found == null)
+                        {
+                            Debug.LogError($"[EasyBuilder] Strip or build profile not found: {entry}");
+                            missing = true;
+                            continue;
                         }
+
+                        names.Add(asset.name);
+
+                        foreach (var check in found.Checks)
+                            checks.Add(check);
                     }
 
-                    var findings = Verify(stripProfiles, EditorUserBuildSettings.activeBuildTarget, buildFile, null);
-                    Log(string.Join(", ", stripProfiles.Select(strip => strip.name).Distinct()), buildFile, findings);
+                    var findings = Verify(checks, buildFile, null);
+                    Log(string.Join(", ", names.Distinct()), buildFile, findings);
                     success = !missing && findings.All(finding => finding.Severity != StripSeverity.Error);
                 }
             }
@@ -134,14 +151,7 @@ namespace EasyBuilder
                 Debug.LogException(e);
             }
 
-            if (Application.isBatchMode)
-                EditorApplication.Exit(success ? 0 : 1);
-        }
-
-        private static string GetArgument(string[] args, string name)
-        {
-            var index = Array.IndexOf(args, name);
-            return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+            CommandLine.Exit(success);
         }
     }
 }

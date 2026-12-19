@@ -245,15 +245,16 @@ namespace EasyBuilder
             var defines = new PropertyField(serializedObject.FindProperty("extraScriptingDefines"), "Extra Scripting Defines");
             defines.style.marginTop = 6;
             section.Add(defines);
-            section.Add(CreateHint("Added to the project's define symbols for this profile's build only, e.g. STORE_GOOGLE."));
+            section.Add(CreateHint("Added to the project's define symbols for this profile's build only, e.g. STORE_GOOGLE. They also " +
+                                   "leave out assemblies and plugins whose Define Constraints exclude them; the build is checked for those."));
             section.Add(CreateButtonRow(("Check Player Scripts",
-                "Compile the player scripts with this profile's defines (its strip profiles' included), without building, to find errors in code behind them.",
+                "Compile the player scripts with this profile's defines, without building, to find errors in code behind them.",
                 () => PlayerScriptsCheck.Check(targets.OfType<BaseBuildProfileSO>()))));
 
             var strip = new PropertyField(serializedObject.FindProperty("stripProfiles"), "Strip Profiles");
             strip.style.marginTop = 6;
             section.Add(strip);
-            section.Add(CreateHint("What to leave out of this profile's build: defines, files, Android Gradle dependencies and manifest " +
+            section.Add(CreateHint("What to leave out of this profile's build: files, Android Gradle dependencies and manifest " +
                                    "entries. After the build, the build file is checked for them. Create one with Assets > Create > Easy Builder > New Strip Profile."));
 
             return section;

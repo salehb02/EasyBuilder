@@ -11,8 +11,8 @@ using static EasyBuilder.EditorUI;
 namespace EasyBuilder
 {
     /// <summary>
-    /// Inspector for strip profiles: the steps (add, turn off, reorder, remove), a preview of what they would do, and
-    /// checks of the player scripts and of a finished build.
+    /// Inspector for strip profiles: the steps (add, turn off, reorder, remove), a preview of what they would do, and a
+    /// check of a finished build.
     /// </summary>
     [CustomEditor(typeof(StripProfileSO))]
     internal class StripProfileSOEditor : Editor
@@ -88,12 +88,11 @@ namespace EasyBuilder
         private VisualElement CreateChecksSection()
         {
             var section = CreateSection("Check",
-                "Preview what the steps would do now, compile the player scripts with the defines, or check a finished build. " +
-                "Easy Builder also checks each build of a profile that uses this strip profile.");
+                "Preview what the steps would do now, or check a finished build. Easy Builder also checks each build of a " +
+                "profile that uses this strip profile.");
 
             section.Add(CreateButtonRow(
                 ("Preview", "What the steps would do if you built now (for the active build target). Changes nothing.", RunPreview),
-                ("Check Player Scripts", "Compile the player scripts with these defines, without building. The editor never compiles code behind them.", RunScriptsCheck),
                 ("Verify Build…", "Check an APK, AAB or build folder for what the steps leave out.", ShowVerifyMenu)));
 
             _resultsTitle = new Label();
@@ -295,17 +294,6 @@ namespace EasyBuilder
             var buildTarget = BuildRunner.ActiveTarget;
             var preview = StripProfileSO.Preview(new[] { Strip }, buildTarget);
             ShowResults($"Preview for {buildTarget}", preview.Findings);
-        }
-
-        private void RunScriptsCheck()
-        {
-            var buildTarget = BuildRunner.ActiveTarget;
-            var errors = new List<string>();
-            var passed = PlayerScriptsCheck.Check(Strip, buildTarget, errors);
-
-            ShowResults($"Player scripts for {buildTarget}", passed
-                ? new[] { new StripFinding(StripSeverity.Passed, "The player scripts compile with these defines.") }
-                : errors.Select(error => new StripFinding(StripSeverity.Error, error)).ToList());
         }
 
         private void ShowVerifyMenu()

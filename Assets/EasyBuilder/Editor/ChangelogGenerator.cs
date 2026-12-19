@@ -214,8 +214,7 @@ namespace EasyBuilder
                     continue;
                 }
 
-                // "- [ ] text", "1. text", "* text" → "text".
-                line = Regex.Replace(line, @"^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?", string.Empty);
+                line = Changelog.StripListMarker(line);
 
                 if (line.Length > 0 && !line.Equals("NONE", StringComparison.OrdinalIgnoreCase))
                     lines.Add("- " + line);
@@ -465,7 +464,7 @@ namespace EasyBuilder
         {
             var startInfo = new ProcessStartInfo("git", arguments)
             {
-                WorkingDirectory = Changelog.ProjectFolder,
+                WorkingDirectory = ProjectPaths.ProjectFolder,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,

@@ -17,7 +17,7 @@ namespace EasyBuilder
     /// <see cref="TrackFile"/> instead of reverting it by hand.
     /// </summary>
     [CreateAssetMenu(menuName = "Easy Builder/New Base Profile")]
-    public class BaseBuildProfileSO : ScriptableObject, IBuildProfile
+    public class BaseBuildProfileSO : ScriptableObject
     {
         private static readonly Regex AndroidIdentifierPattern = new(@"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$");
         private static readonly Regex IosIdentifierPattern = new(@"^[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)+$");
@@ -48,7 +48,7 @@ namespace EasyBuilder
         [SerializeField] private SceneAsset[] scenes = Array.Empty<SceneAsset>();
         [Tooltip("Scripting define symbols added for this profile's build only.")]
         [SerializeField] private string[] extraScriptingDefines = Array.Empty<string>();
-        [Tooltip("What to leave out of this profile's build: defines, files, Android Gradle dependencies and manifest entries. " +
+        [Tooltip("What to leave out of this profile's build: files, Android Gradle dependencies and manifest entries. " +
                  "The build is checked for them afterwards.")]
         [SerializeField] private StripProfileSO[] stripProfiles = Array.Empty<StripProfileSO>();
 
@@ -103,12 +103,12 @@ namespace EasyBuilder
             if (snapshot == null && tracker == null)
                 return;
 
-            tracker?.RestoreInMemory();
             snapshot?.Restore();
-            AssetDatabase.SaveAssets();
 
-            // Saving can write a tracked file that differs from the original in bytes, so finish with the files.
-            tracker?.RestoreFiles();
+            if (tracker != null)
+                tracker.Restore();
+            else
+                AssetDatabase.SaveAssets();
 
             Debug.Log($"[EasyBuilder] Reverted profile '{name}'.");
         }
@@ -130,7 +130,7 @@ namespace EasyBuilder
 
         /// <summary>
         /// Adjusts the options this profile is built with. Called after <see cref="ApplyProfile"/>.
-        /// The base version applies the profile's scene list, and its extra scripting defines and its strip profiles' defines.
+        /// The base version applies the profile's scene list and its Extra Scripting Defines.
         /// </summary>
         public virtual void ConfigureBuildOptions(ref BuildPlayerOptions options)
         {
@@ -139,7 +139,7 @@ namespace EasyBuilder
             if (sceneOverride != null)
                 options.scenes = sceneOverride;
 
-            var defines = GetBuildScriptingDefines();
+            var defines = GetExtraScriptingDefines();
 
             if (defines.Length > 0)
                 options.extraScriptingDefines = (options.extraScriptingDefines ?? Array.Empty<string>()).Concat(defines).Distinct().ToArray();
@@ -206,7 +206,7 @@ namespace EasyBuilder
             var sceneOverride = GetSceneOverride();
             parts.Add(sceneOverride == null ? "Build Settings scenes" : $"{sceneOverride.Length} scene{(sceneOverride.Length == 1 ? "" : "s")}");
 
-            var defines = GetBuildScriptingDefines();
+            var defines = GetExtraScriptingDefines();
 
             if (defines.Length > 0)
                 parts.Add("Defines: " + string.Join(", ", defines));
@@ -226,17 +226,11 @@ namespace EasyBuilder
             return scenes.Where(scene => scene != null).Select(AssetDatabase.GetAssetPath).ToArray();
         }
 
-        /// <summary>The profile's own Extra Scripting Defines.</summary>
+        /// <summary>The scripting defines this profile adds to its build (Extra Scripting Defines), without empty entries.</summary>
         public string[] GetExtraScriptingDefines() =>
             (extraScriptingDefines ?? Array.Empty<string>())
             .Select(define => define?.Trim())
             .Where(define => !string.IsNullOrEmpty(define))
-            .ToArray();
-
-        /// <summary>The scripting defines this profile adds to its build: its Extra Scripting Defines and its strip profiles' defines.</summary>
-        public string[] GetBuildScriptingDefines() =>
-            GetExtraScriptingDefines()
-            .Concat(StripProfiles.SelectMany(strip => strip.GetScriptingDefines()))
             .Distinct()
             .ToArray();
 

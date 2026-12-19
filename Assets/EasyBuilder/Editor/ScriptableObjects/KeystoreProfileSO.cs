@@ -124,12 +124,6 @@ namespace EasyBuilder
             return true;
         }
 
-        /// <summary>Turns off the custom keystore in Player Settings. Easy Builder itself no longer calls this.</summary>
-        public static void ClearKeystore()
-        {
-            PlayerSettings.Android.useCustomKeystore = false;
-        }
-
         private static string ResolveSecret(string environmentVariable, string prefsKey, string legacyValue)
         {
             if (!string.IsNullOrEmpty(environmentVariable))
