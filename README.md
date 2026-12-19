@@ -127,7 +127,9 @@ After every build, however it ended, Easy Builder puts back what the profile cha
   and built is written back byte for byte and reimported, so the editor shows the original values too: your own
   settings assets, the Addressables settings with their active profile, an SDK's settings asset (such as its game
   keys). Changes marked dirty but not saved yet are saved first, so they are caught too. Scenes are left out, since
-  Unity would ask to reload the open one.
+  Unity would ask to reload the open one. So are files created or rewritten during the build: they belong to tools
+  that work while building (EDM4U's local Maven repo and template backups, Firebase's generated activity,
+  Addressables' `link.xml`), and putting back their in-between state would undo the tools' work.
 - **Unity's custom Android build files** in `Assets/Plugins/Android`: `mainTemplate.gradle`, `launcherTemplate.gradle`,
   `baseProjectTemplate.gradle`, `settingsTemplate.gradle`, `gradleTemplate.properties`, `AndroidManifest.xml`,
   `LauncherManifest.xml` and `proguard-user.txt`. One that didn't exist before the build is deleted again. This also

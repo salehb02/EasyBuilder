@@ -17,6 +17,7 @@ namespace EasyBuilder
     {
         private readonly List<(Object asset, string json)> _assets = new();
         private readonly List<(string path, byte[] bytes)> _files = new();
+        private DateTime _recordingSinceUtc;
 
         /// <summary>Whether anything was tracked, so there is something to put back.</summary>
         public bool IsEmpty => _assets.Count == 0 && _files.Count == 0;
@@ -50,9 +51,14 @@ namespace EasyBuilder
         /// <summary>
         /// Until <see cref="StopRecordingSaves"/>, records each asset file under Assets/ just before Unity saves it,
         /// while the file still holds the original. Scenes are left out: Unity asks to reload an open scene whose file
-        /// changes. Only one tracker records at a time.
+        /// changes. So are files created or rewritten after recording started: see <see cref="TrackSavedAsset"/>.
+        /// Only one tracker records at a time.
         /// </summary>
-        public void RecordSaves() => SavedAssetRecorder.Tracker = this;
+        public void RecordSaves()
+        {
+            _recordingSinceUtc = DateTime.UtcNow;
+            SavedAssetRecorder.Tracker = this;
+        }
 
         public void StopRecordingSaves()
         {
@@ -67,14 +73,25 @@ namespace EasyBuilder
 
             try
             {
-                // An asset created during the build has no original to go back to, and is kept.
-                if (File.Exists(path))
+                // Only a file still as it was when recording started holds an original to go back to. One created or
+                // rewritten since then belongs to a tool working during the build, such as EDM4U's local Maven repo
+                // and Gradle template backups, Firebase's generated activity or Addressables' link.xml: it holds a
+                // passing state, and putting that back would undo the tool's work (EDM4U's local AARs turned back
+                // into plugins, packed twice). Such files are kept as the build left them.
+                if (File.Exists(path) && !ChangedSinceRecordingStarted(path))
                     TrackFile(path);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 Debug.LogWarning($"[EasyBuilder] Couldn't record {path} before it was saved, so it won't be put back after the build: {e.Message}");
             }
+        }
+
+        // Creation time catches a copied file, whose write time is the source's (File.Copy keeps it).
+        private bool ChangedSinceRecordingStarted(string path)
+        {
+            var file = new FileInfo(path);
+            return file.CreationTimeUtc >= _recordingSinceUtc || file.LastWriteTimeUtc >= _recordingSinceUtc;
         }
 
         /// <summary>Puts the tracked assets' in-memory state back, so the open editor sees the original values.</summary>
